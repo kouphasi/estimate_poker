@@ -83,6 +83,10 @@ Googleログインを試す場合は `.dev.vars.example` を `.dev.vars` にコ�
 
 GitHub Actions（`.github/workflows/deploy.yml`）を使う場合は、リポジトリの Secrets に `CLOUDFLARE_API_TOKEN` と `CLOUDFLARE_ACCOUNT_ID` を設定すると、`main` へのマージでマイグレーション適用とデプロイが自動で行われます。
 
+## Vercel について
+
+旧版は Vercel にデプロイしていましたが、現在は Cloudflare Workers で動作します。`vercel.json` で Vercel の Git 連携デプロイを無効化しています。移行が完了したら Vercel ダッシュボードでプロジェクトの Git 連携解除または削除を行ってください。
+
 ## 旧版（Next.js + Supabase）からのデータ移行
 
 スキーマは旧版とほぼ同じ構造で、カラム名は snake_case、日時は UNIX エポックミリ秒です。主な差分:
