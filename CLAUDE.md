@@ -8,13 +8,13 @@
 ## コマンド
 
 ```bash
-npm run dev              # クライアントJSをビルドして wrangler dev（http://localhost:8787）
-npm run dev:client       # クライアントJSのウォッチビルド（別ターミナル）
+npm run dev              # wrangler dev（http://localhost:8787）。クライアントJSは build.command で自動ビルド
 npm run db:generate      # schema.ts からマイグレーションSQLを生成（drizzle-kit）
 npm run db:migrate:local # ローカルD1にマイグレーション適用（初回必須）
 npm test                 # Vitest（Workersランタイム + D1 の結合テスト含む）
 npm run type-check       # tsc --noEmit
-npm run build            # クライアントJSビルド + Workerドライラン
+npm run build            # Workerドライラン（クライアントJSビルド込み）
+npm run deploy           # 本番D1マイグレーション適用 → デプロイ（Workers Builds の Deploy command）
 ```
 
 変更後は `npm run type-check` と `npm test` を必ず通すこと。
@@ -23,7 +23,7 @@ npm run build            # クライアントJSビルド + Workerドライラン
 
 - `src/routes/*` … Hono ルート。ページは `hono/jsx` で SSR し、更新はフォーム POST → `setFlash` → リダイレクト（PRG）。
 - `src/routes/api.ts` … 見積もりルーム用 JSON API。すべて最新の `RoomState`（`src/shared/room.ts`）を返す。
-- `src/client/room.tsx` … 見積もりルームのクライアントアイランド。`/** @jsxImportSource hono/jsx/dom */` を付け、hooks は `hono/jsx/dom` から import。`scripts/build-client.mjs`（esbuild）で `public/static/room.js` に出力（生成物はコミットしない）。
+- `src/client/room.tsx` … 見積もりルームのクライアントアイランド。`/** @jsxImportSource hono/jsx/dom */` を付け、hooks は `hono/jsx/dom` から import。`scripts/build-client.mjs`（esbuild）で `public/static/room.js` に出力。`wrangler.jsonc` の `build.command` で deploy/dev 前に自動実行される（生成物はコミットしない）。
 - `src/db/schema.ts` … Drizzle のテーブル定義（TS は camelCase、DB は snake_case）。`src/db/*.ts` のリポジトリ関数にクエリを集約し、ルートからは `c.var.db`（`withDb` ミドルウェアが生成）を渡す。日時は UNIX エポックミリ秒の number、ID は `newId()`（base64url 22文字）。複数の書き込みは `db.batch([...])` でまとめる（D1 は対話的トランザクション非対応）。
 - `src/services/room.ts` … ルーム状態の組み立てと権限判定（`canControlSession`）。
 - `src/lib/*`, `src/shared/*` … 純粋モジュール。クライアントからも import されるので、サーバー専用APIやD1を持ち込まない。
@@ -50,6 +50,10 @@ npm run build            # クライアントJSビルド + Workerドライラン
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | secret | 任意。両方あるとGoogleログインが有効 |
 
 ローカルのシークレットは `.dev.vars`（`.dev.vars.example` を参照、コミットしない）。
+
+## デプロイ
+
+Cloudflare Workers Builds（GitHub連携）で `main` から自動デプロイ。Deploy command は `npm run deploy`。GitHub Actions はCI（型チェック・テスト・ビルド）のみでデプロイしない。
 
 ## 注意点
 

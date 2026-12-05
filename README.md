@@ -35,7 +35,7 @@ npm run db:migrate:local
 npm run dev
 ```
 
-http://localhost:8787 で起動します。クライアントJSを編集しながら開発する場合は、別ターミナルで `npm run dev:client` を動かすと自動で再ビルドされます。
+http://localhost:8787 で起動します。`src/` を編集するとクライアントJSも自動で再ビルドされます。
 
 Googleログインを試す場合は `.dev.vars.example` を `.dev.vars` にコピーして値を設定してください（未設定ならボタンは表示されません）。
 
@@ -47,24 +47,39 @@ Googleログインを試す場合は `.dev.vars.example` を `.dev.vars` にコ�
 | `npm test` | テスト実行（Workersランタイム + ローカルD1） |
 | `npm run type-check` | 型チェック |
 | `npm run build` | クライアントJSビルド + Workerのドライラン |
+| `npm run deploy` | 本番D1にマイグレーション適用してからデプロイ（Workers Builds の Deploy command） |
 | `npm run db:generate` | `src/db/schema.ts` の変更からマイグレーションSQLを生成（drizzle-kit） |
 | `npm run db:migrate:local` / `db:migrate:remote` | D1マイグレーション適用（wrangler） |
 
-## デプロイ
+## デプロイ（Cloudflare Workers Builds）
 
-1. D1データベースを作成し、出力された `database_id` を `wrangler.jsonc` に設定
+GitHub 連携（Workers Builds）で `main` への push 時に自動デプロイします。ブラウザ用JSのビルドは `wrangler.jsonc` の `build.command` に設定してあり、`wrangler deploy` / `wrangler dev` の前に自動で実行されます。
+
+### 設定項目
+
+| 名前 | 種類 | 設定する場所 | 内容 |
+| --- | --- | --- | --- |
+| `DB` | D1 バインディング | `wrangler.jsonc` の `database_id` | `wrangler d1 create` で作ったDBのID |
+| `APP_URL` | 変数 | `wrangler.jsonc` の `vars` | 公開URL（招待URL・GoogleログインのリダイレクトURIに使用）。空ならリクエストURLから推測 |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | シークレット | `wrangler secret put` またはダッシュボード | 任意。両方そろうとGoogleログインが有効 |
+
+`wrangler.jsonc` の `vars` はデプロイのたびにダッシュボードの値を上書きするので、変数は `wrangler.jsonc` 側で管理してください。シークレットはデプロイで消えません。
+
+### 初回セットアップ
+
+1. D1 を作成し、出力された `database_id` を `wrangler.jsonc` に設定してコミット
 
    ```bash
    npx wrangler d1 create estimate-poker
    ```
 
-2. マイグレーションを本番D1に適用
+2. 本番 D1 にマイグレーションを適用
 
    ```bash
-   npm run db:migrate:remote
+   npx wrangler d1 migrations apply DB --remote
    ```
 
-3. （任意）Googleログイン用のシークレットを設定
+3. （任意）Google ログイン: リダイレクトURI `https://<APP_URLのドメイン>/auth/google/callback` を Google Cloud Console に登録し、シークレットを設定
 
    ```bash
    npx wrangler secret put GOOGLE_CLIENT_ID
@@ -74,15 +89,19 @@ Googleログインを試す場合は `.dev.vars.example` を `.dev.vars` にコ�
    npx wrangler secret put GOOGLE_CLIENT_SECRET
    ```
 
-   Google Cloud Console の承認済みリダイレクトURIには `https://<your-domain>/auth/google/callback` を登録します。独自ドメインを使う場合は `wrangler.jsonc` の `vars.APP_URL` に公開URLを設定してください。
+4. Workers Builds の設定（ダッシュボード → 対象Worker → Settings → Build）
 
-4. デプロイ
+   | 項目 | 値 |
+   | --- | --- |
+   | Production branch | `main` |
+   | Build command | （空のまま） |
+   | Deploy command | `npm run deploy`（D1マイグレーション適用 → デプロイ） |
+   | Non-production branch deploy command | `npx wrangler versions upload`（既定値のまま。プレビューで本番DBのマイグレーションを流さないため） |
 
-   ```bash
-   npm run deploy
-   ```
+   - Worker 名はダッシュボードと `wrangler.jsonc` の `name`（`estimate-poker`）を一致させてください。一致しないとビルドが失敗します。
+   - ビルド用APIトークンに D1 の編集権限がないとマイグレーション適用で失敗します。その場合はトークンに「D1: Edit」を追加してください。
 
-GitHub Actions（`.github/workflows/deploy.yml`）を使う場合は、リポジトリの Secrets に `CLOUDFLARE_API_TOKEN` と `CLOUDFLARE_ACCOUNT_ID` を設定すると、`main` へのマージでマイグレーション適用とデプロイが自動で行われます。
+手元から直接デプロイする場合も `npm run deploy` で同じ処理を実行できます。
 
 ## Vercel について
 

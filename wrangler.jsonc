@@ -6,6 +6,13 @@
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
 
+  // wrangler deploy / dev の前にブラウザ用JS（public/static/*.js）をビルドする。
+  // Workers Builds（GitHub連携）でも同じく実行される
+  "build": {
+    "command": "node scripts/build-client.mjs",
+    "watch_dir": "src"
+  },
+
   // 期限切れログインセッションの定期削除
   "triggers": { "crons": ["17 3 * * *"] },
 
