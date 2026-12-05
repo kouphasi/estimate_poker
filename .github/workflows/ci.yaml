@@ -1,176 +1,33 @@
-name: CI Pipeline
+name: CI
 
 on:
   push:
-    branches:
-      - main
-      - develop
+    branches: [main, develop]
   pull_request:
-    branches:
-      - main
-      - develop
+    branches: [main, develop]
 
 permissions:
   contents: read
-  pull-requests: write
 
 jobs:
-  lint-and-type-check:
+  check:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Generate Prisma Client
-        run: npx prisma generate
-        env:
-          PRISMA_ENGINES_CHECKSUM_IGNORE_MISSING: 1
-
-      - name: Run ESLint
-        run: npm run lint
-
-      - name: Run TypeScript type check
+      - name: Type check
         run: npm run type-check
 
-  unit-tests:
-    runs-on: ubuntu-latest
+      - name: Test (Workers runtime + local D1)
+        run: npm test
 
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: test
-          POSTGRES_DB: estimate_poker_test
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-        ports:
-          - 5432:5432
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Generate Prisma Client
-        run: npx prisma generate
-        env:
-          PRISMA_ENGINES_CHECKSUM_IGNORE_MISSING: 1
-
-      - name: Setup test database
-        run: npx prisma migrate deploy
-        env:
-          DATABASE_URL: postgresql://postgres:test@localhost:5432/estimate_poker_test
-          POSTGRES_URL_NON_POOLING: postgresql://postgres:test@localhost:5432/estimate_poker_test
-
-      - name: Run unit tests with coverage
-        run: npm run test:unit -- --coverage
-        env:
-          DATABASE_URL: postgresql://postgres:test@localhost:5432/estimate_poker_test
-          POSTGRES_URL_NON_POOLING: postgresql://postgres:test@localhost:5432/estimate_poker_test
-          NEXTAUTH_SECRET: test-secret-key-for-ci
-          NEXTAUTH_URL: http://localhost:3000
-
-      - name: Upload coverage report
-        uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: coverage-report
-          path: coverage/
-          retention-days: 30
-
-      - name: Comment coverage on PR
-        uses: romeovs/lcov-reporter-action@v0.3.1
-        if: github.event_name == 'pull_request'
-        with:
-          lcov-file: ./coverage/lcov.info
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          delete-old-comments: true
-
-  e2e-tests:
-    runs-on: ubuntu-latest
-    env:
-      DATABASE_URL: postgresql://postgres:test@localhost:5432/estimate_poker_test
-      POSTGRES_URL_NON_POOLING: postgresql://postgres:test@localhost:5432/estimate_poker_test
-      NEXTAUTH_SECRET: test-secret-key-for-ci
-      NEXTAUTH_URL: http://localhost:3000
-
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: test
-          POSTGRES_DB: estimate_poker_test
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-        ports:
-          - 5432:5432
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Generate Prisma Client
-        run: npx prisma generate
-        env:
-          PRISMA_ENGINES_CHECKSUM_IGNORE_MISSING: 1
-
-      - name: Setup test database
-        run: npx prisma migrate deploy
-
-      - name: Install Playwright browsers
-        run: npx playwright install --with-deps chromium
-
-      - name: Build application
+      - name: Build (client bundle + worker dry-run)
         run: npm run build
-
-      - name: Run E2E tests
-        run: npx playwright test --reporter=github,html,json
-
-      - name: Upload Playwright report
-        uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: playwright-report
-          path: playwright-report/
-          retention-days: 30
-
-      - name: Upload test results
-        uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: test-results
-          path: test-results/
-          retention-days: 30

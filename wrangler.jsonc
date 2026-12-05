@@ -1,0 +1,32 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "estimate-poker",
+  "main": "src/index.tsx",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+
+  // 期限切れログインセッションの定期削除
+  "triggers": { "crons": ["17 3 * * *"] },
+
+  // public/ 配下（CSS・クライアントJS）は Workers Static Assets から配信
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS"
+  },
+
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "estimate-poker",
+      // `wrangler d1 create estimate-poker` で発行された ID に置き換える
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+
+  "vars": {
+    // 本番URL（OAuthのリダイレクトURIや招待URLの生成に使用）。空ならリクエストURLから推測
+    "APP_URL": ""
+  }
+}
