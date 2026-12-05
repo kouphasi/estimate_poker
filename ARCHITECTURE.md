@@ -1,486 +1,100 @@
-# アーキテクチャドキュメント
+# アーキテクチャ
 
-## 概要
+## 全体像
 
-このプロジェクトは、Domain-Driven Design (DDD) のレイヤードアーキテクチャを採用しています。
-コードは責務に応じて4つの主要なレイヤーに分割され、依存関係は一方向に保たれています。
+```
+Browser ──▶ Cloudflare Workers
+              ├─ Static Assets (public/)        … CSS, favicon, ビルド済みクライアントJS
+              └─ Hono アプリ (src/index.tsx)
+                   ├─ ミドルウェア: secureHeaders → csrf → loadUser → loadFlash
+                   ├─ ページ (hono/jsx SSR, フォーム + PRG)
+                   └─ JSON API (/api/*, 見積もりルーム用)
+                          │
+                          ▼
+                 Drizzle ORM → D1 (SQLite)
+```
 
-## ディレクトリ構造
+- ページはサーバーで HTML を生成し、更新系は通常の `<form method="post">` → リダイレクト（PRG）で処理します。JavaScript が無効でも主要機能は動きます。
+- インタラクティブな見積もりルーム（`/estimate/:shareToken`）だけは、`hono/jsx/dom` で書いたクライアントアイランド（`src/client/room.tsx`）が描画します。初期状態はサーバーが `<script type="application/json">` に埋め込み、以降は 2 秒間隔（タブ非表示時は 10 秒）のポーリングで同期します。
+
+## ディレクトリ構成
 
 ```
 src/
-├── domain/              # ドメイン層（ビジネスロジックの中核）
-│   ├── errors/          # ドメインエラー
-│   ├── user/            # ユーザードメイン
-│   ├── project/         # プロジェクトドメイン
-│   └── session/         # セッションドメイン
-├── application/         # アプリケーション層（ユースケース）
-│   ├── auth/            # 認証ユースケース
-│   ├── project/         # プロジェクト管理ユースケース
-│   ├── session/         # セッション管理ユースケース
-│   └── middleware/      # アプリケーションミドルウェア
-├── infrastructure/      # インフラストラクチャ層（技術的実装）
-│   ├── database/        # データベース関連
-│   │   └── repositories/ # リポジトリ実装
-│   └── auth/            # 認証インフラ
-└── presentation/        # プレゼンテーション層（UI/API）
-    └── (Next.jsのappディレクトリがこの役割を担う)
+├── index.tsx            # エントリ。ミドルウェア・ルート登録・エラーハンドリング・cron
+├── env.ts               # Bindings / コンテキスト変数の型
+├── routes/              # プレゼンテーション層（Hono のルート）
+│   ├── home.tsx         # ランディング、マイページ
+│   ├── auth.tsx         # ログイン、登録、ゲスト、ログアウト、Google OAuth、ニックネーム設定
+│   ├── sessions.tsx     # セッション一覧・作成・削除
+│   ├── estimate.tsx     # 見積もりルーム（SSRの枠 + 参加フォーム）
+│   ├── projects.tsx     # プロジェクト、メンバー、招待、参加申請
+│   └── api.ts           # 見積もりルーム用 JSON API
+├── services/room.ts     # ルーム状態の組み立て、権限判定（ドメインロジック）
+├── db/                  # データアクセス層（Drizzle）
+│   ├── schema.ts        # テーブル定義（マイグレーションの元）
+│   ├── client.ts        # drizzle(D1) の生成。リクエストごとに c.var.db へ
+│   └── users.ts ほか    # リポジトリ関数（クエリはここに集約）
+├── middleware/auth.ts   # Cookie セッション、フラッシュメッセージ、認可ガード
+├── lib/                 # 純粋関数（見積もり統計、バリデーション、暗号、描画ヘルパー）
+├── shared/room.ts       # サーバー/クライアント共通の型
+├── views/               # 共通レイアウトとUIコンポーネント（hono/jsx）
+└── client/              # ブラウザ用（esbuild で public/static/ にバンドル）
+    ├── room.tsx         # 見積もりルーム（hono/jsx/dom）
+    └── app.ts           # 確認ダイアログ・コピーなどの小さな拡張
+migrations/              # drizzle-kit が生成する D1 マイグレーション（meta/ はスナップショット）
+test/                    # Vitest（Workers ランタイム上で実行）
 ```
 
-## レイヤーの責務と依存関係
+依存の向き: `routes → services → db (Drizzle) → (D1)`、`lib` と `shared` はどこからでも使える純粋モジュールで、`src/client` からも import されます（サーバー専用コードを import しないこと）。
 
-### 依存関係の方向
+## 認証・認可
 
-```
-Presentation → Application → Domain ← Infrastructure
-```
+- **ログインセッション**: ランダムな 32 バイトのトークンを `ep_session` Cookie（HttpOnly, SameSite=Lax, HTTPS時Secure, 30日）に入れ、D1 の `auth_sessions` にはその SHA-256 のみを保存します。ログアウトで即時失効、期限切れは毎日の cron で削除。
+- **ゲストも全員サーバー側のユーザー**: ゲスト参加時にもユーザーとセッションを発行するため、クライアントが userId を送る必要はありません（旧版のなりすまし問題を解消）。
+- **ゲスト → アカウント**: ゲストのまま登録するとユーザーをそのまま昇格。ゲストで既存アカウントにログイン（パスワード/Google）するとセッションのオーナー権と見積もりを統合します。
+- **セッション操作の権限**: セッション作成者、またはセッションが属するプロジェクトのオーナー（`canControlSession`）。旧版の localStorage の ownerToken は廃止。
+- **プロジェクト**: 閲覧・セッション作成はメンバー（OWNER/MEMBER）、編集・削除・招待・承認・メンバー削除はオーナーのみ。非メンバーには存在自体を隠して 404 を返します。
+- **パスワード**: PBKDF2-SHA256（10万回, Workers の上限）。旧版の bcrypt ハッシュも検証でき、ログイン時に再ハッシュ。
+- **CSRF**: `hono/csrf` で Origin を検証。JSON API は `Content-Type: application/json` 必須のためクロスサイトからは送れません。
+- **未公開の見積もり値**: カード公開前はサーバーが他人の値を返しません（旧版はクライアント側で隠していただけ）。
+- **オープンリダイレクト対策**: `callbackUrl` は `safeRedirectPath` で同一オリジンの相対パスのみ許可。
 
-- **Domain層**: 他のどのレイヤーにも依存しない（完全に独立）
-- **Application層**: Domain層のみに依存
-- **Infrastructure層**: Domain層とApplication層に依存（リポジトリインターフェースを実装）
-- **Presentation層**: Application層とInfrastructure層に依存
+## データモデル
 
-### 1. Domain層 (`src/domain/`)
+定義は `src/db/schema.ts`（生成されたSQLは `migrations/`）。TS 側は camelCase、DB 側は snake_case、日時は UNIX エポックミリ秒の number、フラグは boolean。主なテーブル:
 
-**責務**:
-- ビジネスルールとドメインロジックの定義
-- エンティティとValue Objectの実装
-- リポジトリインターフェースの定義
+| テーブル | 内容 |
+| --- | --- |
+| `users` | ユーザー（`is_guest`、`email`、`password_hash`） |
+| `oauth_accounts` | Google アカウントとの連携 |
+| `auth_sessions` | ログインセッション（トークンのハッシュ） |
+| `projects` / `project_members` | プロジェクトとメンバー（オーナーも `OWNER` として登録） |
+| `project_invites` / `join_requests` | 招待トークン（プロジェクトごとに1つ、再発行で旧URL無効）と参加申請 |
+| `estimation_sessions` | 見積もりセッション。共有タイマー（`timer_end_at`, `timer_duration`）も保持 |
+| `estimates` | 参加者と見積もり。`value = 0` は「参加済み・未提出」 |
 
-**重要な原則**:
-- 技術的な詳細（データベース、フレームワーク等）に依存しない
-- 他のレイヤーからのインポートは一切禁止
-- ビジネスルールのみに集中
+外部キーは D1 で有効なので、プロジェクト削除でセッション・見積もりもカスケード削除されます。
 
-**含まれるもの**:
-- **Entities**: ビジネスの中核となるオブジェクト（User, Project, EstimationSession, Estimate）
-- **Value Objects**: 不変の値オブジェクト（Email, ShareToken, OwnerToken）
-- **Repository Interfaces**: データ永続化の抽象化（UserRepository, ProjectRepository, SessionRepository）
-- **Domain Errors**: ビジネスルールの違反を表すエラー（ValidationError, UnauthorizedError, NotFoundError）
+## スキーマ変更の手順
 
-**ファイル例**:
-```typescript
-// src/domain/user/User.ts
-export class User {
-  private constructor(
-    public readonly id: string,
-    private email: Email | null,
-    public readonly nickname: string,
-    public readonly isGuest: boolean,
-    public readonly createdAt: Date,
-    public readonly updatedAt: Date
-  ) {}
+1. `src/db/schema.ts` を編集
+2. `npm run db:generate` で `migrations/000N_*.sql` と `migrations/meta/` を生成（生成されたSQLは必ず目視確認）
+3. `npm run db:migrate:local` で適用し、`npm test` で確認
+4. 本番は `npm run db:migrate:remote`（または deploy ワークフロー）
 
-  // ビジネスロジック
-  canManageProjects(): boolean {
-    return !this.isGuest;
-  }
+適用は wrangler の D1 マイグレーション（`d1_migrations` テーブルで管理）で行い、drizzle-kit は生成専用です。CI は `drizzle-kit generate` を実行して差分が出ないこと（＝生成忘れがないこと）を検査します。
 
-  // ファクトリメソッド
-  static create(/* ... */): User {
-    // バリデーション + インスタンス生成
-  }
-}
-```
+## リアルタイム同期とタイマー
 
-### 2. Application層 (`src/application/`)
+- ポーリング API `GET /api/sessions/:shareToken/state` は、参加者・公開状態・統計（公開後のみ）・タイマー・サーバー時刻を返します。更新系 API も同じ形の最新状態を返すので、操作した本人は即座に画面へ反映されます。
+- タイマーは終了時刻を D1 に保存し、クライアントはサーバー時刻との差分で補正してカウントダウンします。旧版のプロセス内 Map と違い、Workers のどのインスタンスでも同じ状態になります。
+- 将来 WebSocket 化する場合は、セッションごとの Durable Object にブロードキャストを持たせ、`/api/sessions/:shareToken/state` と同じ `RoomState` を push する形に置き換えられます。
 
-**責務**:
-- ユースケースの実装（ビジネスプロセスのオーケストレーション）
-- トランザクション境界の定義
-- ドメインオブジェクトの調整
+## テスト
 
-**重要な原則**:
-- Domain層のみをインポート（Infrastructureは依存性注入で受け取る）
-- 1つのユースケース = 1つのビジネスプロセス
-- ドメインロジックは書かない（ドメインオブジェクトに委譲）
+`npm test` は `@cloudflare/vitest-plugin` により workerd 上で実行され、`wrangler.jsonc` の D1 バインディングにマイグレーションを適用した状態で `app.request()` を呼びます。
 
-**含まれるもの**:
-- **Use Cases**: ビジネスプロセスの実装（CreateProjectUseCase, GetSessionUseCaseなど）
-- **Input/Output DTOs**: ユースケースの入出力定義
-- **Application Services**: 複数ドメインにまたがる処理の調整
-
-**ファイル例**:
-```typescript
-// src/application/project/CreateProjectUseCase.ts
-export class CreateProjectUseCase {
-  constructor(
-    private projectRepository: ProjectRepository,  // インターフェース
-    private userRepository: UserRepository          // インターフェース
-  ) {}
-
-  async execute(input: CreateProjectInput): Promise<CreateProjectOutput> {
-    // 1. ユーザー取得
-    const user = await this.userRepository.findById(input.userId);
-
-    // 2. ビジネスルール検証（ドメインオブジェクトに委譲）
-    if (!user.canManageProjects()) {
-      throw new UnauthorizedError("Guest users cannot create projects");
-    }
-
-    // 3. エンティティ作成
-    const project = Project.create(/* ... */);
-
-    // 4. 永続化
-    return await this.projectRepository.save(project);
-  }
-}
-```
-
-### 3. Infrastructure層 (`src/infrastructure/`)
-
-**責務**:
-- リポジトリインターフェースの実装
-- 外部サービスとの連携（データベース、認証など）
-- 技術的な詳細の実装
-
-**重要な原則**:
-- Domain層のインターフェースを実装
-- 技術的な詳細はこの層に閉じ込める
-- ドメインロジックは書かない
-
-**含まれるもの**:
-- **Repository Implementations**: Prismaを使用したリポジトリ実装（PrismaUserRepository, PrismaProjectRepositoryなど）
-- **Database Client**: Prismaクライアントのセットアップ
-- **Auth Configuration**: NextAuthの設定
-
-**ファイル例**:
-```typescript
-// src/infrastructure/database/repositories/PrismaProjectRepository.ts
-export class PrismaProjectRepository implements ProjectRepository {
-  constructor(private prisma: PrismaClient) {}
-
-  async save(project: Project): Promise<Project> {
-    // ドメインオブジェクト → Prismaモデルへの変換
-    const data = {
-      id: project.id,
-      name: project.name,
-      description: project.description,
-      ownerId: project.ownerId,
-      // ...
-    };
-
-    // Prismaでの永続化
-    const saved = await this.prisma.project.upsert({
-      where: { id: project.id },
-      create: data,
-      update: data,
-    });
-
-    // Prismaモデル → ドメインオブジェクトへの変換
-    return Project.reconstruct(/* ... */);
-  }
-}
-```
-
-### 4. Presentation層 (`app/`)
-
-**責務**:
-- HTTPリクエスト/レスポンスの処理
-- ユーザーインターフェースの提供
-- ユースケースの呼び出し
-
-**重要な原則**:
-- 薄いコントローラー（ロジックはユースケースに委譲）
-- リクエスト検証とレスポンス整形のみ
-- ビジネスロジックは書かない
-
-**含まれるもの**:
-- **API Routes**: RESTful APIエンドポイント
-- **Page Components**: Reactコンポーネント
-- **Middleware**: 認証・認可チェック
-
-**ファイル例**:
-```typescript
-// app/api/projects/route.ts
-export async function POST(request: NextRequest) {
-  // 1. 認証確認
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-
-  // 2. リクエストボディ取得
-  const body = await request.json();
-
-  // 3. 依存性注入
-  const projectRepository = new PrismaProjectRepository(prisma);
-  const userRepository = new PrismaUserRepository(prisma);
-  const createProjectUseCase = new CreateProjectUseCase(
-    projectRepository,
-    userRepository
-  );
-
-  // 4. ユースケース実行
-  try {
-    const result = await createProjectUseCase.execute({
-      userId: session.user.id,
-      name: body.name,
-      description: body.description,
-    });
-    return NextResponse.json({ project: result }, { status: 201 });
-  } catch (error) {
-    // 5. エラーハンドリング
-    if (error instanceof UnauthorizedError) {
-      return NextResponse.json({ error: error.message }, { status: 403 });
-    }
-    // ...
-  }
-}
-```
-
-## 主要なパターン
-
-### 1. Repository パターン
-
-**目的**: データアクセスの抽象化
-
-**実装**:
-```typescript
-// Domain層: インターフェース定義
-export interface ProjectRepository {
-  save(project: Project): Promise<Project>;
-  findById(id: string): Promise<Project | null>;
-  delete(id: string): Promise<void>;
-}
-
-// Infrastructure層: 実装
-export class PrismaProjectRepository implements ProjectRepository {
-  // Prismaを使用した実装
-}
-```
-
-### 2. Value Object パターン
-
-**目的**: 不変の値を型安全に扱う
-
-**実装**:
-```typescript
-export class Email {
-  private constructor(private readonly value: string) {}
-
-  static fromString(email: string): Email {
-    if (!Email.isValid(email)) {
-      throw new ValidationError("Invalid email format");
-    }
-    return new Email(email);
-  }
-
-  private static isValid(email: string): boolean {
-    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
-  }
-
-  toString(): string {
-    return this.value;
-  }
-}
-```
-
-### 3. Factory Method パターン
-
-**目的**: エンティティ生成時のバリデーションとロジックの集約
-
-**実装**:
-```typescript
-export class Project {
-  static create(
-    name: string,
-    description: string | null,
-    ownerId: string
-  ): Project {
-    // バリデーション
-    if (!name.trim()) {
-      throw new ValidationError("Project name cannot be empty");
-    }
-
-    // インスタンス生成
-    return new Project(
-      generateId(),
-      name.trim(),
-      description?.trim() || null,
-      ownerId,
-      new Date(),
-      new Date()
-    );
-  }
-
-  static reconstruct(/* データベースから取得したデータ */): Project {
-    // バリデーション不要（既に検証済みのデータ）
-    return new Project(/* ... */);
-  }
-}
-```
-
-## 新機能追加ガイドライン
-
-### ステップ1: ドメインモデルの定義
-
-1. **エンティティの作成** (`src/domain/<domain-name>/<EntityName>.ts`)
-   - ビジネスルールをメソッドとして実装
-   - privateコンストラクタ + ファクトリメソッド
-   - バリデーションをファクトリメソッドに集約
-
-2. **Value Objectの作成** (必要に応じて)
-   - 不変性を保証
-   - バリデーションロジックを内包
-
-3. **Repositoryインターフェースの定義** (`src/domain/<domain-name>/<EntityName>Repository.ts`)
-   - 必要なデータアクセスメソッドのみ定義
-
-### ステップ2: ユースケースの実装
-
-4. **Use Caseの作成** (`src/application/<domain-name>/<ActionName>UseCase.ts`)
-   - Input/Output DTOを定義
-   - ビジネスプロセスをオーケストレーション
-   - ドメインオブジェクトに処理を委譲
-
-### ステップ3: インフラストラクチャの実装
-
-5. **Repositoryの実装** (`src/infrastructure/database/repositories/Prisma<EntityName>Repository.ts`)
-   - Repositoryインターフェースを実装
-   - Prismaモデルとドメインオブジェクトの変換
-
-### ステップ4: APIエンドポイントの作成
-
-6. **API Routeの作成** (`app/api/<resource>/route.ts`)
-   - 薄いコントローラーとして実装
-   - 認証・認可チェック
-   - ユースケースの呼び出し
-   - エラーハンドリング
-
-## 依存関係の検証
-
-### 禁止されているインポート
-
-```typescript
-// ❌ Domain層からInfrastructureをインポート
-// src/domain/user/User.ts
-import { PrismaClient } from '@prisma/client';  // 禁止！
-
-// ❌ Application層からInfrastructureをインポート（DI以外）
-// src/application/project/CreateProjectUseCase.ts
-import { PrismaProjectRepository } from '@/infrastructure/...';  // 禁止！
-
-// ❌ Domain層からApplicationをインポート
-// src/domain/project/Project.ts
-import { CreateProjectUseCase } from '@/application/...';  // 禁止！
-```
-
-### 許可されているインポート
-
-```typescript
-// ✅ Application層からDomainをインポート
-// src/application/project/CreateProjectUseCase.ts
-import { Project } from '@/domain/project/Project';
-import { ProjectRepository } from '@/domain/project/ProjectRepository';
-
-// ✅ Infrastructure層からDomainをインポート
-// src/infrastructure/database/repositories/PrismaProjectRepository.ts
-import { Project } from '@/domain/project/Project';
-import { ProjectRepository } from '@/domain/project/ProjectRepository';
-
-// ✅ Presentation層からApplication、Infrastructureをインポート
-// app/api/projects/route.ts
-import { CreateProjectUseCase } from '@/application/project/CreateProjectUseCase';
-import { PrismaProjectRepository } from '@/infrastructure/database/repositories/PrismaProjectRepository';
-```
-
-## テスト戦略
-
-### Domain層のテスト
-
-- **対象**: エンティティ、Value Object、ドメインロジック
-- **方針**: 純粋な単体テスト（外部依存なし）
-- **例**:
-  ```typescript
-  describe('Project', () => {
-    it('should create project with valid data', () => {
-      const project = Project.create('Test Project', 'Description', 'user-id');
-      expect(project.name).toBe('Test Project');
-    });
-
-    it('should throw error for empty name', () => {
-      expect(() => Project.create('', null, 'user-id'))
-        .toThrow(ValidationError);
-    });
-  });
-  ```
-
-### Application層のテスト
-
-- **対象**: ユースケース
-- **方針**: Repositoryをモック化
-- **例**:
-  ```typescript
-  describe('CreateProjectUseCase', () => {
-    it('should create project for authenticated user', async () => {
-      const mockRepo = {
-        save: jest.fn().mockResolvedValue(mockProject),
-      };
-      const useCase = new CreateProjectUseCase(mockRepo, mockUserRepo);
-
-      const result = await useCase.execute({ /* ... */ });
-
-      expect(mockRepo.save).toHaveBeenCalled();
-      expect(result.name).toBe('Test Project');
-    });
-  });
-  ```
-
-### Infrastructure層のテスト
-
-- **対象**: Repository実装
-- **方針**: 統合テスト（実際のDBまたはテストDB使用）
-
-### Presentation層のテスト
-
-- **対象**: APIエンドポイント、Reactコンポーネント
-- **方針**: E2Eテストまたは統合テスト
-
-## よくある質問
-
-### Q: ビジネスロジックをどこに書くべき？
-
-**A**: ドメイン層のエンティティまたはValue Objectに書きます。
-- ✅ `User.canManageProjects()`
-- ❌ UseCaseやAPI Routeにビジネスロジックを書く
-
-### Q: データベースアクセスはどこで行う？
-
-**A**: Infrastructure層のRepositoryで行います。
-- ✅ `PrismaProjectRepository.save()`
-- ❌ UseCaseやDomainでPrismaを直接使用
-
-### Q: バリデーションはどこで行う？
-
-**A**: レイヤーごとに異なるバリデーションを行います。
-- **Presentation層**: リクエスト形式の検証（型、必須項目など）
-- **Application層**: ユースケース固有のビジネスルール検証
-- **Domain層**: ドメイン不変条件の検証（Entity/Value Objectの整合性）
-
-### Q: エラーハンドリングはどうする？
-
-**A**: ドメインエラーを投げ、Presentation層でHTTPステータスに変換します。
-```typescript
-// Domain/Application: ドメインエラーを投げる
-throw new UnauthorizedError("Guest users cannot create projects");
-
-// Presentation: HTTPステータスに変換
-catch (error) {
-  if (error instanceof UnauthorizedError) {
-    return NextResponse.json({ error: error.message }, { status: 403 });
-  }
-}
-```
-
-## まとめ
-
-このアーキテクチャは以下を実現します：
-
-1. **関心の分離**: 各レイヤーが明確な責務を持つ
-2. **テスト容易性**: 各レイヤーを独立してテスト可能
-3. **保守性**: ビジネスロジックが技術的詳細から分離
-4. **拡張性**: 新機能追加時の影響範囲が明確
-5. **依存性の管理**: 依存関係が一方向に保たれる
-
-新機能を追加する際は、このドキュメントを参照し、適切なレイヤーに配置してください。
+- `test/estimate.test.ts`, `test/crypto.test.ts` … 純粋関数の単体テスト
+- `test/session-flow.test.ts` … ゲスト参加 → 投票 → 公開 → 確定 → 再投票、権限、CSRF など
+- `test/account-project.test.ts` … 登録/ログイン、ゲスト引き継ぎ、プロジェクト共有フロー

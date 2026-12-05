@@ -1,0 +1,71 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "estimate-poker",
+  "main": "src/index.tsx",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+
+  // wrangler deploy / dev の前にブラウザ用JS（public/static/*.js）をビルドする。
+  // Workers Builds（GitHub連携）でも同じく実行される
+  "build": {
+    "command": "node scripts/build-client.mjs",
+    "watch_dir": "src"
+  },
+
+  // 期限切れログインセッションの定期削除
+  "triggers": { "crons": ["17 3 * * *"] },
+
+  // public/ 配下（CSS・クライアントJS）は Workers Static Assets から配信
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS"
+  },
+
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "estimate-poker",
+      "database_id": "ac48976e-f57d-45c2-8aa1-ff0b365aec31",
+      "migrations_dir": "migrations"
+    }
+  ],
+
+  // Worker Previews（PRブランチのプレビュー: `wrangler preview`）用の設定。
+  // 本番とは別のプレビュー専用D1を使う。
+  // プレビューのURLは毎回変わるため APP_URL は空にしてリクエストURLから推測させる
+  "previews": {
+    "vars": {
+      "APP_URL": ""
+    },
+    "d1_databases": [
+      {
+        "binding": "DB",
+        "database_name": "estimate-poker-preview",
+        "database_id": "b883097b-0351-4e30-a16d-d68dc881f9e3",
+        "migrations_dir": "migrations"
+      }
+    ]
+  },
+
+  "vars": {
+    // 本番URL（OAuthのリダイレクトURIや招待URLの生成に使用）。空ならリクエストURLから推測
+    "APP_URL": ""
+  },
+
+  // プレビュー専用D1にマイグレーションを適用するための環境（`npm run db:migrate:preview`）。
+  // d1 migrations コマンドは上の previews ブロックを参照できないため、同じDBをここにも定義する。
+  // この環境で Worker をデプロイすることはない
+  "env": {
+    "preview": {
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "estimate-poker-preview",
+          "database_id": "b883097b-0351-4e30-a16d-d68dc881f9e3",
+          "migrations_dir": "migrations"
+        }
+      ]
+    }
+  }
+}
