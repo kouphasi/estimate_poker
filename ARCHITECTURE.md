@@ -11,7 +11,7 @@ Browser ──▶ Cloudflare Workers
                    └─ JSON API (/api/*, 見積もりルーム用)
                           │
                           ▼
-                       D1 (SQLite)
+                 Drizzle ORM → D1 (SQLite)
 ```
 
 - ページはサーバーで HTML を生成し、更新系は通常の `<form method="post">` → リダイレクト（PRG）で処理します。JavaScript が無効でも主要機能は動きます。
@@ -31,7 +31,10 @@ src/
 │   ├── projects.tsx     # プロジェクト、メンバー、招待、参加申請
 │   └── api.ts           # 見積もりルーム用 JSON API
 ├── services/room.ts     # ルーム状態の組み立て、権限判定（ドメインロジック）
-├── db/                  # データアクセス層（D1 への SQL はここだけ）
+├── db/                  # データアクセス層（Drizzle）
+│   ├── schema.ts        # テーブル定義（マイグレーションの元）
+│   ├── client.ts        # drizzle(D1) の生成。リクエストごとに c.var.db へ
+│   └── users.ts ほか    # リポジトリ関数（クエリはここに集約）
 ├── middleware/auth.ts   # Cookie セッション、フラッシュメッセージ、認可ガード
 ├── lib/                 # 純粋関数（見積もり統計、バリデーション、暗号、描画ヘルパー）
 ├── shared/room.ts       # サーバー/クライアント共通の型
@@ -39,11 +42,11 @@ src/
 └── client/              # ブラウザ用（esbuild で public/static/ にバンドル）
     ├── room.tsx         # 見積もりルーム（hono/jsx/dom）
     └── app.ts           # 確認ダイアログ・コピーなどの小さな拡張
-migrations/              # D1 マイグレーション
+migrations/              # drizzle-kit が生成する D1 マイグレーション（meta/ はスナップショット）
 test/                    # Vitest（Workers ランタイム上で実行）
 ```
 
-依存の向き: `routes → services → db → (D1)`、`lib` と `shared` はどこからでも使える純粋モジュールで、`src/client` からも import されます（サーバー専用コードを import しないこと）。
+依存の向き: `routes → services → db (Drizzle) → (D1)`、`lib` と `shared` はどこからでも使える純粋モジュールで、`src/client` からも import されます（サーバー専用コードを import しないこと）。
 
 ## 認証・認可
 
@@ -59,7 +62,7 @@ test/                    # Vitest（Workers ランタイム上で実行）
 
 ## データモデル
 
-`migrations/0001_init.sql` を参照。主なテーブル:
+定義は `src/db/schema.ts`（生成されたSQLは `migrations/`）。TS 側は camelCase、DB 側は snake_case、日時は UNIX エポックミリ秒の number、フラグは boolean。主なテーブル:
 
 | テーブル | 内容 |
 | --- | --- |
@@ -72,6 +75,15 @@ test/                    # Vitest（Workers ランタイム上で実行）
 | `estimates` | 参加者と見積もり。`value = 0` は「参加済み・未提出」 |
 
 外部キーは D1 で有効なので、プロジェクト削除でセッション・見積もりもカスケード削除されます。
+
+## スキーマ変更の手順
+
+1. `src/db/schema.ts` を編集
+2. `npm run db:generate` で `migrations/000N_*.sql` と `migrations/meta/` を生成（生成されたSQLは必ず目視確認）
+3. `npm run db:migrate:local` で適用し、`npm test` で確認
+4. 本番は `npm run db:migrate:remote`（または deploy ワークフロー）
+
+適用は wrangler の D1 マイグレーション（`d1_migrations` テーブルで管理）で行い、drizzle-kit は生成専用です。CI は `drizzle-kit generate` を実行して差分が出ないこと（＝生成忘れがないこと）を検査します。
 
 ## リアルタイム同期とタイマー
 

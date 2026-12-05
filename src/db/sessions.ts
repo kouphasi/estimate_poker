@@ -1,206 +1,168 @@
+import { and, asc, desc, eq, isNull, ne, or, sql } from 'drizzle-orm'
 import { newId, newShareToken } from '../lib/crypto'
+import type { Db } from './client'
+import { estimates, estimationSessions, projects, users, type EstimationSession } from './schema'
 
-export type SessionStatus = 'ACTIVE' | 'FINALIZED'
+export type { SessionStatus } from './schema'
 
-export type SessionRow = {
-  id: string
-  name: string | null
-  share_token: string
-  owner_id: string | null
-  project_id: string | null
-  is_revealed: number
-  status: SessionStatus
-  final_estimate: number | null
-  timer_end_at: number | null
-  timer_duration: number | null
-  created_at: number
-  updated_at: number
+export type SessionWithProject = EstimationSession & {
+  projectName: string | null
+  projectOwnerId: string | null
 }
 
-export type SessionSummary = SessionRow & {
-  project_name: string | null
-  participant_count: number
-  voted_count: number
+export type SessionSummary = EstimationSession & {
+  projectName: string | null
+  participantCount: number
+  votedCount: number
 }
 
-export type ParticipantRow = {
-  user_id: string
+export type Participant = {
+  userId: string
   nickname: string
   value: number
-  updated_at: number
+  updatedAt: number
 }
 
 /** セッションを作成し、作成者を参加者として登録する */
 export async function createSession(
-  db: D1Database,
+  db: Db,
   input: { name: string | null; ownerId: string; projectId: string | null },
-): Promise<SessionRow> {
+): Promise<EstimationSession> {
   const now = Date.now()
-  const row: SessionRow = {
-    id: newId(),
-    name: input.name,
-    share_token: newShareToken(),
-    owner_id: input.ownerId,
-    project_id: input.projectId,
-    is_revealed: 0,
-    status: 'ACTIVE',
-    final_estimate: null,
-    timer_end_at: null,
-    timer_duration: null,
-    created_at: now,
-    updated_at: now,
-  }
-  await db.batch([
+  const id = newId()
+  const [[session]] = await db.batch([
     db
-      .prepare(
-        `INSERT INTO estimation_sessions (id, name, share_token, owner_id, project_id, is_revealed, status, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 0, 'ACTIVE', ?, ?)`,
-      )
-      .bind(row.id, row.name, row.share_token, row.owner_id, row.project_id, now, now),
-    db
-      .prepare('INSERT INTO estimates (id, session_id, user_id, value, created_at, updated_at) VALUES (?, ?, ?, 0, ?, ?)')
-      .bind(newId(), row.id, input.ownerId, now, now),
+      .insert(estimationSessions)
+      .values({ id, ...input, shareToken: newShareToken(), createdAt: now, updatedAt: now })
+      .returning(),
+    db.insert(estimates).values({ id: newId(), sessionId: id, userId: input.ownerId, value: 0, createdAt: now, updatedAt: now }),
   ])
-  return row
+  return session
 }
 
-export async function findSessionByShareToken(
-  db: D1Database,
-  shareToken: string,
-): Promise<(SessionRow & { project_name: string | null; project_owner_id: string | null }) | null> {
-  return db
-    .prepare(
-      `SELECT s.*, p.name AS project_name, p.owner_id AS project_owner_id
-       FROM estimation_sessions s LEFT JOIN projects p ON p.id = s.project_id
-       WHERE s.share_token = ?`,
-    )
-    .bind(shareToken)
-    .first()
+export async function findSessionByShareToken(db: Db, shareToken: string): Promise<SessionWithProject | null> {
+  const [row] = await db
+    .select({ session: estimationSessions, projectName: projects.name, projectOwnerId: projects.ownerId })
+    .from(estimationSessions)
+    .leftJoin(projects, eq(projects.id, estimationSessions.projectId))
+    .where(eq(estimationSessions.shareToken, shareToken))
+    .limit(1)
+  return row ? { ...row.session, projectName: row.projectName, projectOwnerId: row.projectOwnerId } : null
 }
 
-const SUMMARY_COLUMNS = `s.*, p.name AS project_name,
-  (SELECT COUNT(*) FROM estimates e WHERE e.session_id = s.id) AS participant_count,
-  (SELECT COUNT(*) FROM estimates e WHERE e.session_id = s.id AND e.value > 0) AS voted_count`
+const summaryColumns = {
+  session: estimationSessions,
+  projectName: projects.name,
+  participantCount: sql<number>`(SELECT COUNT(*) FROM ${estimates} e WHERE e.session_id = ${estimationSessions.id})`,
+  votedCount: sql<number>`(SELECT COUNT(*) FROM ${estimates} e WHERE e.session_id = ${estimationSessions.id} AND e.value > 0)`,
+}
+
+function toSummary({ session, ...rest }: { session: EstimationSession; projectName: string | null; participantCount: number; votedCount: number }): SessionSummary {
+  return { ...session, ...rest }
+}
 
 /** 自分が作成したセッション */
-export async function listOwnedSessions(db: D1Database, userId: string, limit = 100): Promise<SessionSummary[]> {
-  const { results } = await db
-    .prepare(
-      `SELECT ${SUMMARY_COLUMNS} FROM estimation_sessions s LEFT JOIN projects p ON p.id = s.project_id
-       WHERE s.owner_id = ? ORDER BY s.created_at DESC LIMIT ?`,
-    )
-    .bind(userId, limit)
-    .all<SessionSummary>()
-  return results
+export async function listOwnedSessions(db: Db, userId: string, limit = 100): Promise<SessionSummary[]> {
+  const rows = await db
+    .select(summaryColumns)
+    .from(estimationSessions)
+    .leftJoin(projects, eq(projects.id, estimationSessions.projectId))
+    .where(eq(estimationSessions.ownerId, userId))
+    .orderBy(desc(estimationSessions.createdAt))
+    .limit(limit)
+  return rows.map(toSummary)
 }
 
 /** 参加した（自分がオーナーではない）セッション */
-export async function listJoinedSessions(db: D1Database, userId: string, limit = 100): Promise<SessionSummary[]> {
-  const { results } = await db
-    .prepare(
-      `SELECT ${SUMMARY_COLUMNS} FROM estimates me
-       JOIN estimation_sessions s ON s.id = me.session_id
-       LEFT JOIN projects p ON p.id = s.project_id
-       WHERE me.user_id = ? AND (s.owner_id IS NULL OR s.owner_id != ?)
-       ORDER BY me.updated_at DESC LIMIT ?`,
-    )
-    .bind(userId, userId, limit)
-    .all<SessionSummary>()
-  return results
+export async function listJoinedSessions(db: Db, userId: string, limit = 100): Promise<SessionSummary[]> {
+  const rows = await db
+    .select(summaryColumns)
+    .from(estimates)
+    .innerJoin(estimationSessions, eq(estimationSessions.id, estimates.sessionId))
+    .leftJoin(projects, eq(projects.id, estimationSessions.projectId))
+    .where(and(eq(estimates.userId, userId), or(isNull(estimationSessions.ownerId), ne(estimationSessions.ownerId, userId))))
+    .orderBy(desc(estimates.updatedAt))
+    .limit(limit)
+  return rows.map(toSummary)
 }
 
-export async function listProjectSessions(db: D1Database, projectId: string): Promise<SessionSummary[]> {
-  const { results } = await db
-    .prepare(
-      `SELECT ${SUMMARY_COLUMNS} FROM estimation_sessions s LEFT JOIN projects p ON p.id = s.project_id
-       WHERE s.project_id = ? ORDER BY s.created_at DESC`,
-    )
-    .bind(projectId)
-    .all<SessionSummary>()
-  return results
+export async function listProjectSessions(db: Db, projectId: string): Promise<SessionSummary[]> {
+  const rows = await db
+    .select(summaryColumns)
+    .from(estimationSessions)
+    .leftJoin(projects, eq(projects.id, estimationSessions.projectId))
+    .where(eq(estimationSessions.projectId, projectId))
+    .orderBy(desc(estimationSessions.createdAt))
+  return rows.map(toSummary)
 }
 
-export async function deleteSession(db: D1Database, sessionId: string): Promise<void> {
-  await db.prepare('DELETE FROM estimation_sessions WHERE id = ?').bind(sessionId).run()
+export async function deleteSession(db: Db, sessionId: string): Promise<void> {
+  await db.delete(estimationSessions).where(eq(estimationSessions.id, sessionId))
 }
 
-export async function setRevealed(db: D1Database, sessionId: string, revealed: boolean): Promise<void> {
+async function updateSession(db: Db, sessionId: string, values: Partial<EstimationSession>): Promise<void> {
   await db
-    .prepare('UPDATE estimation_sessions SET is_revealed = ?, updated_at = ? WHERE id = ?')
-    .bind(revealed ? 1 : 0, Date.now(), sessionId)
-    .run()
+    .update(estimationSessions)
+    .set({ ...values, updatedAt: Date.now() })
+    .where(eq(estimationSessions.id, sessionId))
+}
+
+export async function setRevealed(db: Db, sessionId: string, isRevealed: boolean): Promise<void> {
+  await updateSession(db, sessionId, { isRevealed })
 }
 
 /** 工数を確定（カードも公開し、タイマーを止める） */
-export async function finalizeSession(db: D1Database, sessionId: string, finalEstimate: number): Promise<void> {
-  await db
-    .prepare(
-      `UPDATE estimation_sessions SET status = 'FINALIZED', final_estimate = ?, is_revealed = 1,
-         timer_end_at = NULL, timer_duration = NULL, updated_at = ? WHERE id = ?`,
-    )
-    .bind(finalEstimate, Date.now(), sessionId)
-    .run()
+export async function finalizeSession(db: Db, sessionId: string, finalEstimate: number): Promise<void> {
+  await updateSession(db, sessionId, {
+    status: 'FINALIZED',
+    finalEstimate,
+    isRevealed: true,
+    timerEndAt: null,
+    timerDuration: null,
+  })
 }
 
 /** 再投票: 全員の見積もりを未提出に戻し、非公開・未確定に戻す */
-export async function resetSession(db: D1Database, sessionId: string): Promise<void> {
+export async function resetSession(db: Db, sessionId: string): Promise<void> {
   const now = Date.now()
   await db.batch([
     db
-      .prepare(
-        `UPDATE estimation_sessions SET status = 'ACTIVE', final_estimate = NULL, is_revealed = 0,
-           timer_end_at = NULL, timer_duration = NULL, updated_at = ? WHERE id = ?`,
-      )
-      .bind(now, sessionId),
-    db.prepare('UPDATE estimates SET value = 0, updated_at = ? WHERE session_id = ?').bind(now, sessionId),
+      .update(estimationSessions)
+      .set({ status: 'ACTIVE', finalEstimate: null, isRevealed: false, timerEndAt: null, timerDuration: null, updatedAt: now })
+      .where(eq(estimationSessions.id, sessionId)),
+    db.update(estimates).set({ value: 0, updatedAt: now }).where(eq(estimates.sessionId, sessionId)),
   ])
 }
 
-export async function setTimer(
-  db: D1Database,
-  sessionId: string,
-  timer: { endAt: number; duration: number } | null,
-): Promise<void> {
-  await db
-    .prepare('UPDATE estimation_sessions SET timer_end_at = ?, timer_duration = ?, updated_at = ? WHERE id = ?')
-    .bind(timer?.endAt ?? null, timer?.duration ?? null, Date.now(), sessionId)
-    .run()
+export async function setTimer(db: Db, sessionId: string, timer: { endAt: number; duration: number } | null): Promise<void> {
+  await updateSession(db, sessionId, { timerEndAt: timer?.endAt ?? null, timerDuration: timer?.duration ?? null })
 }
 
 // ---- 参加者 / 見積もり ----
 
-export async function listParticipants(db: D1Database, sessionId: string): Promise<ParticipantRow[]> {
-  const { results } = await db
-    .prepare(
-      `SELECT e.user_id, u.nickname, e.value, e.updated_at
-       FROM estimates e JOIN users u ON u.id = e.user_id
-       WHERE e.session_id = ? ORDER BY e.created_at ASC`,
-    )
-    .bind(sessionId)
-    .all<ParticipantRow>()
-  return results
+export async function listParticipants(db: Db, sessionId: string): Promise<Participant[]> {
+  return db
+    .select({ userId: estimates.userId, nickname: users.nickname, value: estimates.value, updatedAt: estimates.updatedAt })
+    .from(estimates)
+    .innerJoin(users, eq(users.id, estimates.userId))
+    .where(eq(estimates.sessionId, sessionId))
+    .orderBy(asc(estimates.createdAt))
 }
 
 /** 参加者として登録（既に参加済みなら何もしない） */
-export async function ensureParticipant(db: D1Database, sessionId: string, userId: string): Promise<void> {
+export async function ensureParticipant(db: Db, sessionId: string, userId: string): Promise<void> {
   const now = Date.now()
-  await db
-    .prepare('INSERT OR IGNORE INTO estimates (id, session_id, user_id, value, created_at, updated_at) VALUES (?, ?, ?, 0, ?, ?)')
-    .bind(newId(), sessionId, userId, now, now)
-    .run()
+  await db.insert(estimates).values({ id: newId(), sessionId, userId, value: 0, createdAt: now, updatedAt: now }).onConflictDoNothing()
 }
 
-export async function upsertEstimate(db: D1Database, sessionId: string, userId: string, value: number): Promise<void> {
+export async function upsertEstimate(db: Db, sessionId: string, userId: string, value: number): Promise<void> {
   const now = Date.now()
   await db
-    .prepare(
-      `INSERT INTO estimates (id, session_id, user_id, value, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT(session_id, user_id) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-    )
-    .bind(newId(), sessionId, userId, value, now, now)
-    .run()
+    .insert(estimates)
+    .values({ id: newId(), sessionId, userId, value, createdAt: now, updatedAt: now })
+    .onConflictDoUpdate({ target: [estimates.sessionId, estimates.userId], set: { value, updatedAt: now } })
 }
 
-export async function removeParticipant(db: D1Database, sessionId: string, userId: string): Promise<void> {
-  await db.prepare('DELETE FROM estimates WHERE session_id = ? AND user_id = ?').bind(sessionId, userId).run()
+export async function removeParticipant(db: Db, sessionId: string, userId: string): Promise<void> {
+  await db.delete(estimates).where(and(eq(estimates.sessionId, sessionId), eq(estimates.userId, userId)))
 }

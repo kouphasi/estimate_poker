@@ -1,6 +1,7 @@
 import type { Context } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { createMiddleware } from 'hono/factory'
+import { createDb } from '../db/client'
 import { createAuthSession, deleteAuthSession, findUserBySessionToken, SESSION_TTL_MS } from '../db/authSessions'
 import type { AppEnv, Flash } from '../env'
 
@@ -11,10 +12,16 @@ function isSecure(c: Context): boolean {
   return new URL(c.req.url).protocol === 'https:'
 }
 
+/** リクエストごとに Drizzle クライアントを用意する */
+export const withDb = createMiddleware<AppEnv>(async (c, next) => {
+  c.set('db', createDb(c.env.DB))
+  await next()
+})
+
 /** Cookie のセッショントークンから現在のユーザーを読み込む */
 export const loadUser = createMiddleware<AppEnv>(async (c, next) => {
   const token = getCookie(c, SESSION_COOKIE)
-  const user = token ? await findUserBySessionToken(c.env.DB, token) : null
+  const user = token ? await findUserBySessionToken(c.get('db'), token) : null
   if (token && !user) deleteCookie(c, SESSION_COOKIE, { path: '/' })
   c.set('user', user)
   await next()
@@ -49,8 +56,8 @@ export function setFlash(c: Context, type: Flash['type'], message: string): void
 /** ログインさせる（新しいセッションを発行して Cookie に保存） */
 export async function signIn(c: Context<AppEnv>, userId: string): Promise<void> {
   const old = getCookie(c, SESSION_COOKIE)
-  if (old) await deleteAuthSession(c.env.DB, old)
-  const token = await createAuthSession(c.env.DB, userId)
+  if (old) await deleteAuthSession(c.var.db, old)
+  const token = await createAuthSession(c.var.db, userId)
   setCookie(c, SESSION_COOKIE, token, {
     path: '/',
     httpOnly: true,
@@ -62,7 +69,7 @@ export async function signIn(c: Context<AppEnv>, userId: string): Promise<void> 
 
 export async function signOut(c: Context<AppEnv>): Promise<void> {
   const token = getCookie(c, SESSION_COOKIE)
-  if (token) await deleteAuthSession(c.env.DB, token)
+  if (token) await deleteAuthSession(c.var.db, token)
   deleteCookie(c, SESSION_COOKIE, { path: '/' })
 }
 

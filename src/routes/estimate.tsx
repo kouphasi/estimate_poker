@@ -35,15 +35,15 @@ const OgpHead: FC<{ session: LoadedSession; url: string }> = ({ session, url }) 
 }
 
 const JoinPage: FC<{ session: LoadedSession; error?: string }> = ({ session, error }) => {
-  const callback = encodeURIComponent(`/estimate/${session.share_token}`)
+  const callback = encodeURIComponent(`/estimate/${session.shareToken}`)
   return (
     <div class="auth-wrap">
       <div class="card auth-card">
         <p class="eyebrow">見積もりセッションに招待されています</p>
         <h1>{session.name || '見積もりセッション'}</h1>
-        {session.project_name && <p class="muted">プロジェクト: {session.project_name}</p>}
+        {session.projectName && <p class="muted">プロジェクト: {session.projectName}</p>}
         {error && <Alert>{error}</Alert>}
-        <form method="post" action={`/estimate/${session.share_token}/join`} class="stack">
+        <form method="post" action={`/estimate/${session.shareToken}/join`} class="stack">
           <Field label="ニックネーム" htmlFor="nickname">
             <input id="nickname" name="nickname" class="input" required maxlength={LIMITS.nickname} placeholder="例: たなか" autofocus />
           </Field>
@@ -83,11 +83,11 @@ const NotFoundSession: FC = () => (
 )
 
 estimateRoutes.get('/estimate/:shareToken', async (c) => {
-  const db = c.env.DB
+  const db = c.var.db
   const session = await loadSession(db, c.req.param('shareToken'))
   if (!session) return render(c, { title: 'セッションが見つかりません', status: 404 }, <NotFoundSession />)
 
-  const url = `${appOrigin(c)}/estimate/${session.share_token}`
+  const url = `${appOrigin(c)}/estimate/${session.shareToken}`
   const head = <OgpHead session={session} url={url} />
   const user = c.get('user')
   if (!user) {
@@ -116,7 +116,7 @@ estimateRoutes.get('/estimate/:shareToken', async (c) => {
 })
 
 estimateRoutes.post('/estimate/:shareToken/join', async (c) => {
-  const db = c.env.DB
+  const db = c.var.db
   const session = await loadSession(db, c.req.param('shareToken'))
   if (!session) return render(c, { title: 'セッションが見つかりません', status: 404 }, <NotFoundSession />)
 
@@ -133,5 +133,5 @@ estimateRoutes.post('/estimate/:shareToken/join', async (c) => {
     setFlash(c, 'success', `${created.nickname}さんとして参加しました`)
   }
   await ensureParticipant(db, session.id, user.id)
-  return c.redirect(`/estimate/${session.share_token}`)
+  return c.redirect(`/estimate/${session.shareToken}`)
 })

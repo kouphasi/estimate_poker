@@ -3,9 +3,10 @@ import { csrf } from 'hono/csrf'
 import { HTTPException } from 'hono/http-exception'
 import { secureHeaders } from 'hono/secure-headers'
 import { deleteExpiredAuthSessions } from './db/authSessions'
+import { createDb } from './db/client'
 import type { AppEnv } from './env'
 import { render } from './lib/render'
-import { loadFlash, loadUser } from './middleware/auth'
+import { loadFlash, loadUser, withDb } from './middleware/auth'
 import { apiRoutes } from './routes/api'
 import { authRoutes } from './routes/auth'
 import { estimateRoutes } from './routes/estimate'
@@ -19,6 +20,7 @@ const app = new Hono<AppEnv>()
 app.use(secureHeaders({ crossOriginEmbedderPolicy: false }))
 // フォーム送信のクロスサイトリクエストを拒否（Origin ヘッダを検証）
 app.use(csrf())
+app.use(withDb)
 app.use(loadUser)
 app.use(loadFlash)
 
@@ -66,7 +68,7 @@ export default {
   fetch: app.fetch,
   // 期限切れのログインセッションを毎日掃除（wrangler.jsonc の triggers.crons で有効化）
   async scheduled(_event, env, ctx) {
-    ctx.waitUntil(deleteExpiredAuthSessions(env.DB))
+    ctx.waitUntil(deleteExpiredAuthSessions(createDb(env.DB)))
   },
 } satisfies ExportedHandler<AppEnv['Bindings']>
 

@@ -16,7 +16,7 @@ sessionRoutes.use('/sessions/*', requireUser)
 
 sessionRoutes.get('/sessions', async (c) => {
   const user = c.get('user')!
-  const [owned, joined] = await Promise.all([listOwnedSessions(c.env.DB, user.id), listJoinedSessions(c.env.DB, user.id)])
+  const [owned, joined] = await Promise.all([listOwnedSessions(c.var.db, user.id), listJoinedSessions(c.var.db, user.id)])
   return render(
     c,
     { title: 'セッション一覧' },
@@ -77,13 +77,13 @@ const NewSessionPage: FC<{ projects: ProjectSummary[]; projectId?: string; error
 
 sessionRoutes.get('/sessions/new', async (c) => {
   const user = c.get('user')!
-  const projects = user.isGuest ? [] : await listProjectsForUser(c.env.DB, user.id)
+  const projects = user.isGuest ? [] : await listProjectsForUser(c.var.db, user.id)
   return render(c, { title: '新しいセッション' }, <NewSessionPage projects={projects} projectId={c.req.query('projectId')} />)
 })
 
 sessionRoutes.post('/sessions/new', async (c) => {
   const user = c.get('user')!
-  const db = c.env.DB
+  const db = c.var.db
   const form = await c.req.parseBody()
   const name = validateSessionName(form.name)
   const projectId = typeof form.projectId === 'string' && form.projectId ? form.projectId : null
@@ -105,20 +105,20 @@ sessionRoutes.post('/sessions/new', async (c) => {
   }
   const session = await createSession(db, { name: name.value, ownerId: user.id, projectId })
   setFlash(c, 'success', 'セッションを作成しました。URLを共有してメンバーを招待しましょう')
-  return c.redirect(`/estimate/${session.share_token}`)
+  return c.redirect(`/estimate/${session.shareToken}`)
 })
 
 sessionRoutes.post('/sessions/:shareToken/delete', async (c) => {
   const user = c.get('user')!
   const form = await c.req.parseBody()
   const redirectTo = safeRedirectPath(form.redirectTo)
-  const session = await loadSession(c.env.DB, c.req.param('shareToken'))
+  const session = await loadSession(c.var.db, c.req.param('shareToken'))
   if (!session) {
     setFlash(c, 'error', 'セッションが見つかりません')
   } else if (!canControlSession(session, user.id)) {
     setFlash(c, 'error', 'このセッションを削除する権限がありません')
   } else {
-    await deleteSession(c.env.DB, session.id)
+    await deleteSession(c.var.db, session.id)
     setFlash(c, 'success', 'セッションを削除しました')
   }
   return c.redirect(redirectTo)

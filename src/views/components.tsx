@@ -63,17 +63,17 @@ export const EmptyState: FC<{ title: string; children?: Child }> = ({ title, chi
   </div>
 )
 
-export const SessionStatusBadge: FC<{ session: Pick<SessionSummary, 'status' | 'is_revealed' | 'final_estimate'> }> = ({
+export const SessionStatusBadge: FC<{ session: Pick<SessionSummary, 'status' | 'isRevealed' | 'finalEstimate'> }> = ({
   session,
 }) => {
   if (session.status === 'FINALIZED') {
     return (
       <span class="badge badge-success">
-        確定 {session.final_estimate !== null ? formatDays(session.final_estimate) : ''}
+        確定 {session.finalEstimate !== null ? formatDays(session.finalEstimate) : ''}
       </span>
     )
   }
-  if (session.is_revealed) return <span class="badge badge-accent">公開中</span>
+  if (session.isRevealed) return <span class="badge badge-accent">公開中</span>
   return <span class="badge badge-info">見積もり中</span>
 }
 
@@ -90,22 +90,22 @@ export const SessionList: FC<{
   <ul class="list">
     {sessions.map((s) => (
       <li class="list-item">
-        <a href={`/estimate/${s.share_token}`} class="list-main">
+        <a href={`/estimate/${s.shareToken}`} class="list-main">
           <span class="list-title">{s.name || '名称未設定のセッション'}</span>
           <span class="list-meta">
-            {showProject && s.project_name && <span class="tag">{s.project_name}</span>}
-            <span>{formatDate(s.created_at)}</span>
+            {showProject && s.projectName && <span class="tag">{s.projectName}</span>}
+            <span>{formatDate(s.createdAt)}</span>
             <span>
-              投票 {s.voted_count}/{s.participant_count}
+              投票 {s.votedCount}/{s.participantCount}
             </span>
           </span>
         </a>
         <div class="list-side">
           <SessionStatusBadge session={s} />
-          {(deleteAll || (deletableBy && s.owner_id === deletableBy)) && (
+          {(deleteAll || (deletableBy && s.ownerId === deletableBy)) && (
             <form
               method="post"
-              action={`/sessions/${s.share_token}/delete`}
+              action={`/sessions/${s.shareToken}/delete`}
               class="inline"
               data-confirm={`「${s.name || '名称未設定のセッション'}」を削除しますか？この操作は取り消せません。`}
             >

@@ -1,3 +1,5 @@
+import type { Db } from './db/client'
+
 export type Bindings = {
   DB: D1Database
   ASSETS: Fetcher
@@ -17,6 +19,7 @@ export type CurrentUser = {
 export type Flash = { type: 'success' | 'error' | 'info'; message: string }
 
 export type Variables = {
+  db: Db
   user: CurrentUser | null
   flash: Flash | null
 }

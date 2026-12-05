@@ -23,6 +23,15 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Check migrations are up to date with schema
+        run: |
+          npx drizzle-kit generate
+          if [ -n "$(git status --porcelain migrations)" ]; then
+            echo "::error::src/db/schema.ts とマイグレーションが一致していません。npm run db:generate を実行してコミットしてください"
+            git status --porcelain migrations
+            exit 1
+          fi
+
       - name: Type check
         run: npm run type-check
 

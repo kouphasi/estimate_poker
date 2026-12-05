@@ -1,6 +1,6 @@
 # CLAUDE.md - AI Assistant Guide for Estimate Poker
 
-プランニングポーカー（工数見積もり）Webアプリ。**Cloudflare Workers + D1 + Hono（hono/jsx）** 構成。
+プランニングポーカー（工数見積もり）Webアプリ。**Cloudflare Workers + D1 + Drizzle ORM + Hono（hono/jsx）** 構成。
 2026-12 に Next.js + Supabase 版から全面的に再構築しました。`docs/` と `specs/` 配下の資料は旧版（Next.js）時代のもので、要件の参考としてのみ使ってください。
 
 設計の詳細は [ARCHITECTURE.md](./ARCHITECTURE.md)、セットアップとデプロイは [README.md](./README.md) を参照。
@@ -10,6 +10,7 @@
 ```bash
 npm run dev              # クライアントJSをビルドして wrangler dev（http://localhost:8787）
 npm run dev:client       # クライアントJSのウォッチビルド（別ターミナル）
+npm run db:generate      # schema.ts からマイグレーションSQLを生成（drizzle-kit）
 npm run db:migrate:local # ローカルD1にマイグレーション適用（初回必須）
 npm test                 # Vitest（Workersランタイム + D1 の結合テスト含む）
 npm run type-check       # tsc --noEmit
@@ -23,7 +24,7 @@ npm run build            # クライアントJSビルド + Workerドライラン
 - `src/routes/*` … Hono ルート。ページは `hono/jsx` で SSR し、更新はフォーム POST → `setFlash` → リダイレクト（PRG）。
 - `src/routes/api.ts` … 見積もりルーム用 JSON API。すべて最新の `RoomState`（`src/shared/room.ts`）を返す。
 - `src/client/room.tsx` … 見積もりルームのクライアントアイランド。`/** @jsxImportSource hono/jsx/dom */` を付け、hooks は `hono/jsx/dom` から import。`scripts/build-client.mjs`（esbuild）で `public/static/room.js` に出力（生成物はコミットしない）。
-- `src/db/*` … D1 への SQL はここに集約。日時は UNIX エポックミリ秒、ID は `newId()`（base64url 22文字）。
+- `src/db/schema.ts` … Drizzle のテーブル定義（TS は camelCase、DB は snake_case）。`src/db/*.ts` のリポジトリ関数にクエリを集約し、ルートからは `c.var.db`（`withDb` ミドルウェアが生成）を渡す。日時は UNIX エポックミリ秒の number、ID は `newId()`（base64url 22文字）。複数の書き込みは `db.batch([...])` でまとめる（D1 は対話的トランザクション非対応）。
 - `src/services/room.ts` … ルーム状態の組み立てと権限判定（`canControlSession`）。
 - `src/lib/*`, `src/shared/*` … 純粋モジュール。クライアントからも import されるので、サーバー専用APIやD1を持ち込まない。
 - スタイルは `public/static/app.css`（素のCSS + CSS変数、ダークモード対応）。Tailwind は使っていない。
@@ -36,7 +37,7 @@ npm run build            # クライアントJSビルド + Workerドライラン
 - プロジェクトの非メンバーには 404 を返す（存在を隠す）。オーナー専用操作は `ownerOnly`。
 - `callbackUrl` / `redirectTo` は必ず `safeRedirectPath` を通す。
 - 入力検証は `src/lib/validation.ts` に集約（ニックネーム50文字、プロジェクト名100文字、説明500文字、セッション名100文字、パスワード8文字以上）。
-- スキーマ変更は `migrations/000N_*.sql` を追加（既存ファイルは編集しない）し、`npm run db:migrate:local` で適用。
+- スキーマ変更は `src/db/schema.ts` を編集 → `npm run db:generate` → `npm run db:migrate:local`。生成済みのマイグレーションは編集しない。CI が生成漏れを検出する。
 - UI文言は日本語。コミットメッセージは `feat:`, `fix:`, `refactor:`, `docs:` 形式。
 
 ## 環境変数 / バインディング

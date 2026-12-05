@@ -108,13 +108,13 @@ authRoutes.post('/login', async (c) => {
 
   if (!email || !password) return fail('メールアドレスとパスワードを入力してください')
 
-  const user = await findUserByEmail(c.env.DB, email)
-  if (!user?.password_hash) return fail('メールアドレスまたはパスワードが正しくありません')
-  const { ok, needsRehash } = await verifyPassword(password, user.password_hash)
+  const user = await findUserByEmail(c.var.db, email)
+  if (!user?.passwordHash) return fail('メールアドレスまたはパスワードが正しくありません')
+  const { ok, needsRehash } = await verifyPassword(password, user.passwordHash)
   if (!ok) return fail('メールアドレスまたはパスワードが正しくありません')
-  if (needsRehash) await updatePasswordHash(c.env.DB, user.id, await hashPassword(password))
+  if (needsRehash) await updatePasswordHash(c.var.db, user.id, await hashPassword(password))
 
-  if (current?.isGuest) await mergeGuestInto(c.env.DB, current.id, user.id)
+  if (current?.isGuest) await mergeGuestInto(c.var.db, current.id, user.id)
   await signIn(c, user.id)
   setFlash(c, 'success', `おかえりなさい、${user.nickname}さん`)
   return c.redirect(safeRedirectPath(callbackUrl))
@@ -206,16 +206,16 @@ authRoutes.post('/register', async (c) => {
   if (!password.ok) return fail(password.error)
   if (form.password !== form.passwordConfirm) return fail('パスワードが一致しません')
 
-  if (await findUserByEmail(c.env.DB, email.value)) return fail('このメールアドレスは既に登録されています')
+  if (await findUserByEmail(c.var.db, email.value)) return fail('このメールアドレスは既に登録されています')
 
   const passwordHash = await hashPassword(password.value)
   let userId: string
   if (current?.isGuest) {
     // ゲストをそのままアカウントに昇格
-    await upgradeGuestUser(c.env.DB, current.id, { email: email.value, passwordHash, nickname: nickname.value })
+    await upgradeGuestUser(c.var.db, current.id, { email: email.value, passwordHash, nickname: nickname.value })
     userId = current.id
   } else {
-    const user = await createAccountUser(c.env.DB, { email: email.value, passwordHash, nickname: nickname.value })
+    const user = await createAccountUser(c.var.db, { email: email.value, passwordHash, nickname: nickname.value })
     userId = user.id
   }
   await signIn(c, userId)
@@ -233,7 +233,7 @@ authRoutes.post('/auth/guest', async (c) => {
     setFlash(c, 'error', nickname.error)
     return c.redirect(callbackUrl ? `/?callbackUrl=${encodeURIComponent(callbackUrl)}` : '/')
   }
-  const user = await createGuestUser(c.env.DB, nickname.value)
+  const user = await createGuestUser(c.var.db, nickname.value)
   await signIn(c, user.id)
   setFlash(c, 'success', `ようこそ、${user.nickname}さん`)
   return c.redirect(safeRedirectPath(callbackUrl))
@@ -314,7 +314,7 @@ authRoutes.get('/auth/google/callback', async (c) => {
     return c.redirect('/login')
   }
   const info = (await infoRes.json()) as GoogleUserInfo
-  const db = c.env.DB
+  const db = c.var.db
   const email = info.email_verified && info.email ? info.email.toLowerCase() : null
 
   let user = await findUserByOAuthAccount(db, 'google', info.sub)
@@ -372,7 +372,7 @@ authRoutes.post('/setup-nickname', requireAccount, async (c) => {
   if (!nickname.ok) {
     return render(c, { title: 'ニックネーム設定', status: 400 }, <SetupNicknamePage error={nickname.error} callbackUrl={callbackUrl} />)
   }
-  await updateNickname(c.env.DB, c.get('user')!.id, nickname.value)
+  await updateNickname(c.var.db, c.get('user')!.id, nickname.value)
   setFlash(c, 'success', 'ニックネームを設定しました')
   return c.redirect(safeRedirectPath(callbackUrl))
 })

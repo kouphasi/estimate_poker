@@ -17,7 +17,7 @@ import {
   rejectJoinRequest,
   removeMember,
   updateProject,
-  type ProjectRow,
+  type ProjectWithOwner,
   type Role,
 } from '../db/projects'
 import { createSession, listProjectSessions } from '../db/sessions'
@@ -34,12 +34,12 @@ projectRoutes.use('/projects', requireAccount)
 projectRoutes.use('/projects/*', requireAccount)
 projectRoutes.use('/invite/*', requireAccount)
 
-type LoadedProject = { project: ProjectRow & { owner_nickname: string }; role: Role }
+type LoadedProject = { project: ProjectWithOwner; role: Role }
 
 /** プロジェクトとメンバー権限を読み込む。見つからない/権限がなければ null */
 async function loadProject(c: Context<AppEnv>): Promise<LoadedProject | null> {
   const id = c.req.param('projectId') ?? ''
-  const [project, role] = await Promise.all([findProject(c.env.DB, id), getMemberRole(c.env.DB, id, c.get('user')!.id)])
+  const [project, role] = await Promise.all([findProject(c.var.db, id), getMemberRole(c.var.db, id, c.get('user')!.id)])
   if (!project || !role) return null
   return { project, role }
 }
@@ -67,7 +67,7 @@ function ownerOnly(c: Context<AppEnv>, loaded: LoadedProject): boolean {
 // ---------------------------------------------------------------- 一覧 / 作成
 
 projectRoutes.get('/projects', async (c) => {
-  const projects = await listProjectsForUser(c.env.DB, c.get('user')!.id)
+  const projects = await listProjectsForUser(c.var.db, c.get('user')!.id)
   return render(
     c,
     { title: 'プロジェクト' },
@@ -148,7 +148,7 @@ projectRoutes.post('/projects/new', async (c) => {
       </div>,
     )
   }
-  const id = await createProject(c.env.DB, { ownerId: c.get('user')!.id, ...input.value })
+  const id = await createProject(c.var.db, { ownerId: c.get('user')!.id, ...input.value })
   setFlash(c, 'success', 'プロジェクトを作成しました')
   return c.redirect(`/projects/${id}`)
 })
@@ -160,7 +160,7 @@ projectRoutes.get('/projects/:projectId', async (c) => {
   if (!loaded) return notFound(c)
   const { project, role } = loaded
   const user = c.get('user')!
-  const db = c.env.DB
+  const db = c.var.db
   const isOwner = role === 'OWNER'
 
   const [sessions, members, requests, inviteToken] = await Promise.all([
@@ -181,7 +181,7 @@ projectRoutes.get('/projects/:projectId', async (c) => {
         subtitle={
           <>
             <span class={`badge ${isOwner ? 'badge-accent' : 'badge-muted'}`}>{isOwner ? 'オーナー' : 'メンバー'}</span>{' '}
-            オーナー: {project.owner_nickname} ・ 作成 {formatDate(project.created_at)}
+            オーナー: {project.ownerNickname} ・ 作成 {formatDate(project.createdAt)}
           </>
         }
       />
@@ -325,9 +325,9 @@ projectRoutes.post('/projects/:projectId/sessions', async (c) => {
     setFlash(c, 'error', name.error)
     return c.redirect(`/projects/${loaded.project.id}`)
   }
-  const session = await createSession(c.env.DB, { name: name.value, ownerId: c.get('user')!.id, projectId: loaded.project.id })
+  const session = await createSession(c.var.db, { name: name.value, ownerId: c.get('user')!.id, projectId: loaded.project.id })
   setFlash(c, 'success', 'セッションを作成しました')
-  return c.redirect(`/estimate/${session.share_token}`)
+  return c.redirect(`/estimate/${session.shareToken}`)
 })
 
 projectRoutes.post('/projects/:projectId/edit', async (c) => {
@@ -339,7 +339,7 @@ projectRoutes.post('/projects/:projectId/edit', async (c) => {
   if (!input.ok) {
     setFlash(c, 'error', input.error)
   } else {
-    await updateProject(c.env.DB, loaded.project.id, input.value)
+    await updateProject(c.var.db, loaded.project.id, input.value)
     setFlash(c, 'success', 'プロジェクトを更新しました')
   }
   return c.redirect(`/projects/${loaded.project.id}`)
@@ -349,7 +349,7 @@ projectRoutes.post('/projects/:projectId/delete', async (c) => {
   const loaded = await loadProject(c)
   if (!loaded) return notFound(c)
   if (!ownerOnly(c, loaded)) return c.redirect(`/projects/${loaded.project.id}`)
-  await deleteProject(c.env.DB, loaded.project.id)
+  await deleteProject(c.var.db, loaded.project.id)
   setFlash(c, 'success', 'プロジェクトを削除しました')
   return c.redirect('/projects')
 })
@@ -358,7 +358,7 @@ projectRoutes.post('/projects/:projectId/invite', async (c) => {
   const loaded = await loadProject(c)
   if (!loaded) return notFound(c)
   if (ownerOnly(c, loaded)) {
-    await regenerateInviteToken(c.env.DB, loaded.project.id)
+    await regenerateInviteToken(c.var.db, loaded.project.id)
     setFlash(c, 'success', '招待URLを発行しました')
   }
   return c.redirect(`/projects/${loaded.project.id}`)
@@ -371,8 +371,8 @@ projectRoutes.post('/projects/:projectId/requests/:requestId/:action{approve|rej
     const { requestId, action } = c.req.param()
     const ok =
       action === 'approve'
-        ? await approveJoinRequest(c.env.DB, loaded.project.id, requestId)
-        : await rejectJoinRequest(c.env.DB, loaded.project.id, requestId)
+        ? await approveJoinRequest(c.var.db, loaded.project.id, requestId)
+        : await rejectJoinRequest(c.var.db, loaded.project.id, requestId)
     if (!ok) setFlash(c, 'error', 'この申請は既に処理されています')
     else setFlash(c, 'success', action === 'approve' ? '参加を承認しました' : '参加申請を拒否しました')
   }
@@ -386,8 +386,8 @@ projectRoutes.post('/projects/:projectId/leave', async (c) => {
     setFlash(c, 'error', 'オーナーはプロジェクトから退出できません')
     return c.redirect(`/projects/${loaded.project.id}`)
   }
-  const me = (await listMembers(c.env.DB, loaded.project.id)).find((m) => m.user_id === c.get('user')!.id)
-  if (me) await removeMember(c.env.DB, loaded.project.id, me.id)
+  const me = (await listMembers(c.var.db, loaded.project.id)).find((m) => m.userId === c.get('user')!.id)
+  if (me) await removeMember(c.var.db, loaded.project.id, me.id)
   setFlash(c, 'success', `「${loaded.project.name}」から退出しました`)
   return c.redirect('/projects')
 })
@@ -398,7 +398,7 @@ projectRoutes.get('/projects/:projectId/members', async (c) => {
   const loaded = await loadProject(c)
   if (!loaded) return notFound(c)
   const { project, role } = loaded
-  const members = await listMembers(c.env.DB, project.id)
+  const members = await listMembers(c.var.db, project.id)
   return render(
     c,
     { title: `メンバー - ${project.name}` },
@@ -414,7 +414,7 @@ projectRoutes.get('/projects/:projectId/members', async (c) => {
                 </span>
                 <span class="list-meta">
                   {role === 'OWNER' && m.email && <span>{m.email}</span>}
-                  <span>参加 {formatDate(m.joined_at)}</span>
+                  <span>参加 {formatDate(m.joinedAt)}</span>
                 </span>
               </div>
               <div class="list-side">
@@ -444,7 +444,7 @@ projectRoutes.post('/projects/:projectId/members/:memberId/remove', async (c) =>
   const loaded = await loadProject(c)
   if (!loaded) return notFound(c)
   if (ownerOnly(c, loaded)) {
-    const ok = await removeMember(c.env.DB, loaded.project.id, c.req.param('memberId'))
+    const ok = await removeMember(c.var.db, loaded.project.id, c.req.param('memberId'))
     setFlash(c, ok ? 'success' : 'error', ok ? 'メンバーを削除しました' : 'このメンバーは削除できません')
   }
   return c.redirect(`/projects/${loaded.project.id}/members`)
@@ -465,7 +465,7 @@ const InviteInvalid: FC = () => (
 )
 
 projectRoutes.get('/invite/:token', async (c) => {
-  const db = c.env.DB
+  const db = c.var.db
   const user = c.get('user')!
   const project = await findProjectByInviteToken(db, c.req.param('token'))
   if (!project) return render(c, { title: '無効な招待URL', status: 404 }, <InviteInvalid />)
@@ -481,7 +481,7 @@ projectRoutes.get('/invite/:token', async (c) => {
         <p class="eyebrow">プロジェクトへの招待</p>
         <h1>{project.name}</h1>
         {project.description && <p class="description">{project.description}</p>}
-        <p class="muted small">オーナー: {project.owner_nickname}</p>
+        <p class="muted small">オーナー: {project.ownerNickname}</p>
         {role ? (
           <>
             <Alert type="success">{role === 'OWNER' ? 'あなたはこのプロジェクトのオーナーです。' : 'すでにメンバーです。'}</Alert>
@@ -504,7 +504,7 @@ projectRoutes.get('/invite/:token', async (c) => {
 })
 
 projectRoutes.post('/invite/:token', async (c) => {
-  const db = c.env.DB
+  const db = c.var.db
   const user = c.get('user')!
   const token = c.req.param('token')
   const project = await findProjectByInviteToken(db, token)

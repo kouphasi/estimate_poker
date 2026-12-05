@@ -16,7 +16,7 @@
 | ランタイム | Cloudflare Workers（静的ファイルは Workers Static Assets） |
 | フレームワーク | [Hono](https://hono.dev/) |
 | 画面 | `hono/jsx` によるサーバーサイドレンダリング + 見積もりルームのみ `hono/jsx/dom`（React互換のhooks）のクライアントアイランド |
-| DB | Cloudflare D1（SQLite） |
+| DB | Cloudflare D1（SQLite）+ [Drizzle ORM](https://orm.drizzle.team/)（スキーマ定義・クエリ・マイグレーション生成） |
 | 認証 | 自前のCookieセッション（D1保存）、PBKDF2パスワードハッシュ、Google OAuth 2.0 |
 | ビルド | wrangler（サーバー）/ esbuild（ブラウザ用JS） |
 | テスト | Vitest + `@cloudflare/vitest-plugin`（Workersランタイム上でD1を使った結合テスト） |
@@ -47,7 +47,8 @@ Googleログインを試す場合は `.dev.vars.example` を `.dev.vars` にコ�
 | `npm test` | テスト実行（Workersランタイム + ローカルD1） |
 | `npm run type-check` | 型チェック |
 | `npm run build` | クライアントJSビルド + Workerのドライラン |
-| `npm run db:migrate:local` / `db:migrate:remote` | D1マイグレーション適用 |
+| `npm run db:generate` | `src/db/schema.ts` の変更からマイグレーションSQLを生成（drizzle-kit） |
+| `npm run db:migrate:local` / `db:migrate:remote` | D1マイグレーション適用（wrangler） |
 
 ## デプロイ
 

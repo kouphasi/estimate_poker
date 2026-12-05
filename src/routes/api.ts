@@ -33,7 +33,7 @@ async function readJson(c: Context<AppEnv>): Promise<Record<string, unknown>> {
 async function context(c: Context<AppEnv>, opts: { control?: boolean } = {}) {
   const user = c.get('user')
   if (!user) fail(401, 'ログインが必要です')
-  const session = await loadSession(c.env.DB, c.req.param('shareToken') ?? '')
+  const session = await loadSession(c.var.db, c.req.param('shareToken') ?? '')
   if (!session) fail(404, 'セッションが見つかりません')
   if (opts.control && !canControlSession(session, user.id)) fail(403, 'この操作はセッションのオーナーのみ可能です')
   return { user, session }
@@ -46,7 +46,7 @@ function assertActive(session: LoadedSession) {
 async function respondState(c: Context<AppEnv>) {
   // 更新後の最新状態を返す（クライアントは即座に画面へ反映できる）
   const { user, session } = await context(c)
-  return c.json(await buildRoomState(c.env.DB, session, user), 200, { 'Cache-Control': 'no-store' })
+  return c.json(await buildRoomState(c.var.db, session, user), 200, { 'Cache-Control': 'no-store' })
 }
 
 // 状態の取得（ポーリング）
@@ -60,7 +60,7 @@ apiRoutes.post('/sessions/:shareToken/estimate', async (c) => {
   if (value !== 0 && !isValidEstimate(value)) {
     fail(400, `見積もりは0より大きく${MAX_CUSTOM_ESTIMATE}日以下で入力してください`)
   }
-  await upsertEstimate(c.env.DB, session.id, user.id, value as number)
+  await upsertEstimate(c.var.db, session.id, user.id, value as number)
   return respondState(c)
 })
 
@@ -70,7 +70,7 @@ apiRoutes.post('/sessions/:shareToken/reveal', async (c) => {
   assertActive(session)
   const { isRevealed } = await readJson(c)
   if (typeof isRevealed !== 'boolean') fail(400, 'isRevealed を指定してください')
-  await setRevealed(c.env.DB, session.id, isRevealed)
+  await setRevealed(c.var.db, session.id, isRevealed)
   return respondState(c)
 })
 
@@ -82,14 +82,14 @@ apiRoutes.post('/sessions/:shareToken/finalize', async (c) => {
   if (!isValidFinalEstimate(finalEstimate)) {
     fail(400, `確定工数は0より大きく${MAX_FINAL_ESTIMATE}日以下で入力してください`)
   }
-  await finalizeSession(c.env.DB, session.id, finalEstimate)
+  await finalizeSession(c.var.db, session.id, finalEstimate)
   return respondState(c)
 })
 
 // 再投票（全員の見積もりをリセット）
 apiRoutes.post('/sessions/:shareToken/reset', async (c) => {
   const { session } = await context(c, { control: true })
-  await resetSession(c.env.DB, session.id)
+  await resetSession(c.var.db, session.id)
   return respondState(c)
 })
 
@@ -98,12 +98,12 @@ apiRoutes.post('/sessions/:shareToken/timer', async (c) => {
   const { session } = await context(c, { control: true })
   const { seconds } = await readJson(c)
   if (seconds === null) {
-    await setTimer(c.env.DB, session.id, null)
+    await setTimer(c.var.db, session.id, null)
   } else {
     if (typeof seconds !== 'number' || !Number.isInteger(seconds) || seconds <= 0 || seconds > MAX_TIMER_SECONDS) {
       fail(400, 'タイマーは1秒〜60分で指定してください')
     }
-    await setTimer(c.env.DB, session.id, { endAt: Date.now() + seconds * 1000, duration: seconds })
+    await setTimer(c.var.db, session.id, { endAt: Date.now() + seconds * 1000, duration: seconds })
   }
   return respondState(c)
 })
@@ -113,7 +113,7 @@ apiRoutes.delete('/sessions/:shareToken/participants/:userId', async (c) => {
   const { user, session } = await context(c, { control: true })
   const target = c.req.param('userId')
   if (target === user.id) fail(400, '自分自身は外せません')
-  await removeParticipant(c.env.DB, session.id, target)
+  await removeParticipant(c.var.db, session.id, target)
   return respondState(c)
 })
 

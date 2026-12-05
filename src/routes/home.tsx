@@ -91,9 +91,9 @@ export const ProjectGrid: FC<{ projects: ProjectSummary[] }> = ({ projects }) =>
         </div>
         <p class="clamp-2 muted">{p.description || '説明はありません'}</p>
         <div class="project-card-meta">
-          <span>セッション {p.session_count}</span>
-          <span>メンバー {p.member_count}</span>
-          {p.role !== 'OWNER' && <span>オーナー: {p.owner_nickname}</span>}
+          <span>セッション {p.sessionCount}</span>
+          <span>メンバー {p.memberCount}</span>
+          {p.role !== 'OWNER' && <span>オーナー: {p.ownerNickname}</span>}
         </div>
       </a>
     ))}
@@ -102,7 +102,7 @@ export const ProjectGrid: FC<{ projects: ProjectSummary[] }> = ({ projects }) =>
 
 homeRoutes.get('/mypage', requireUser, async (c) => {
   const user = c.get('user')!
-  const db = c.env.DB
+  const db = c.var.db
   const [owned, joined, projects] = await Promise.all([
     listOwnedSessions(db, user.id, 6),
     listJoinedSessions(db, user.id, 6),
@@ -213,7 +213,7 @@ homeRoutes.post('/mypage/nickname', requireUser, async (c) => {
   if (!nickname.ok) {
     setFlash(c, 'error', nickname.error)
   } else {
-    await updateNickname(c.env.DB, c.get('user')!.id, nickname.value)
+    await updateNickname(c.var.db, c.get('user')!.id, nickname.value)
     setFlash(c, 'success', 'ニックネームを変更しました')
   }
   return c.redirect('/mypage')
