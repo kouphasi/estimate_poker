@@ -26,14 +26,46 @@
     {
       "binding": "DB",
       "database_name": "estimate-poker",
-      // `wrangler d1 create estimate-poker` で発行された ID に置き換える
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "ac48976e-f57d-45c2-8aa1-ff0b365aec31",
       "migrations_dir": "migrations"
     }
   ],
 
+  // Worker Previews（PRブランチのプレビュー: `wrangler preview`）用の設定。
+  // 本番とは別のプレビュー専用D1を使う。
+  // プレビューのURLは毎回変わるため APP_URL は空にしてリクエストURLから推測させる
+  "previews": {
+    "vars": {
+      "APP_URL": ""
+    },
+    "d1_databases": [
+      {
+        "binding": "DB",
+        "database_name": "estimate-poker-preview",
+        "database_id": "b883097b-0351-4e30-a16d-d68dc881f9e3",
+        "migrations_dir": "migrations"
+      }
+    ]
+  },
+
   "vars": {
     // 本番URL（OAuthのリダイレクトURIや招待URLの生成に使用）。空ならリクエストURLから推測
     "APP_URL": ""
+  },
+
+  // プレビュー専用D1にマイグレーションを適用するための環境（`npm run db:migrate:preview`）。
+  // d1 migrations コマンドは上の previews ブロックを参照できないため、同じDBをここにも定義する。
+  // この環境で Worker をデプロイすることはない
+  "env": {
+    "preview": {
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "estimate-poker-preview",
+          "database_id": "b883097b-0351-4e30-a16d-d68dc881f9e3",
+          "migrations_dir": "migrations"
+        }
+      ]
+    }
   }
 }

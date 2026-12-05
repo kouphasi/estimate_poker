@@ -15,6 +15,7 @@ npm test                 # Vitest（Workersランタイム + D1 の結合テス�
 npm run type-check       # tsc --noEmit
 npm run build            # Workerドライラン（クライアントJSビルド込み）
 npm run deploy           # 本番D1マイグレーション適用 → デプロイ（Workers Builds の Deploy command）
+npm run deploy:preview   # プレビュー用D1マイグレーション適用 → wrangler preview（非本番ブランチ）
 ```
 
 変更後は `npm run type-check` と `npm test` を必ず通すこと。
@@ -44,7 +45,7 @@ npm run deploy           # 本番D1マイグレーション適用 → デプロ�
 
 | 名前 | 種類 | 内容 |
 | --- | --- | --- |
-| `DB` | D1 binding | メインDB |
+| `DB` | D1 binding | メインDB（プレビューでは `estimate-poker-preview`） |
 | `ASSETS` | Assets binding | `public/` |
 | `APP_URL` | var | 公開URL（OAuthリダイレクト・招待URL生成用、空ならリクエストURLから推測） |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | secret | 任意。両方あるとGoogleログインが有効 |
@@ -53,7 +54,7 @@ npm run deploy           # 本番D1マイグレーション適用 → デプロ�
 
 ## デプロイ
 
-Cloudflare Workers Builds（GitHub連携）で `main` から自動デプロイ。Deploy command は `npm run deploy`。GitHub Actions はCI（型チェック・テスト・ビルド）のみでデプロイしない。
+Cloudflare Workers Builds（GitHub連携）で `main` から自動デプロイ。Deploy command は `npm run deploy`、非本番ブランチは `npm run deploy:preview`（Worker Previews、プレビュー専用D1 `estimate-poker-preview`）。`wrangler.jsonc` の `env.preview` はプレビュー用D1へのマイグレーション専用で、この環境で Worker をデプロイしない。本番向けの wrangler コマンドには `--env=''` を付ける。GitHub Actions はCI（型チェック・テスト・ビルド）のみでデプロイしない。
 
 ## 注意点
 

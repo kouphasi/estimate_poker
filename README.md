@@ -48,8 +48,9 @@ Googleログインを試す場合は `.dev.vars.example` を `.dev.vars` にコ�
 | `npm run type-check` | 型チェック |
 | `npm run build` | クライアントJSビルド + Workerのドライラン |
 | `npm run deploy` | 本番D1にマイグレーション適用してからデプロイ（Workers Builds の Deploy command） |
+| `npm run deploy:preview` | プレビュー用D1にマイグレーション適用してから `wrangler preview`（Non-production branch deploy command） |
 | `npm run db:generate` | `src/db/schema.ts` の変更からマイグレーションSQLを生成（drizzle-kit） |
-| `npm run db:migrate:local` / `db:migrate:remote` | D1マイグレーション適用（wrangler） |
+| `npm run db:migrate:local` / `db:migrate:remote` / `db:migrate:preview` | D1マイグレーション適用（ローカル / 本番 / プレビュー用DB） |
 
 ## デプロイ（Cloudflare Workers Builds）
 
@@ -59,7 +60,8 @@ GitHub 連携（Workers Builds）で `main` への push 時に自動デプロイ
 
 | 名前 | 種類 | 設定する場所 | 内容 |
 | --- | --- | --- | --- |
-| `DB` | D1 バインディング | `wrangler.jsonc` の `database_id` | `wrangler d1 create` で作ったDBのID |
+| `DB` | D1 バインディング | `wrangler.jsonc` の `d1_databases` | 本番DB（`estimate-poker`） |
+| `DB`（プレビュー） | D1 バインディング | `wrangler.jsonc` の `previews.d1_databases` と `env.preview` | PRプレビュー専用DB（`estimate-poker-preview`）。マイグレーション用に `env.preview` にも同じDBを定義 |
 | `APP_URL` | 変数 | `wrangler.jsonc` の `vars` | 公開URL（招待URL・GoogleログインのリダイレクトURIに使用）。空ならリクエストURLから推測 |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | シークレット | `wrangler secret put` またはダッシュボード | 任意。両方そろうとGoogleログインが有効 |
 
@@ -67,16 +69,24 @@ GitHub 連携（Workers Builds）で `main` への push 時に自動デプロイ
 
 ### 初回セットアップ
 
-1. D1 を作成し、出力された `database_id` を `wrangler.jsonc` に設定してコミット
+1. 本番用とプレビュー用の D1 を作成し、出力された `database_id` を `wrangler.jsonc` に設定してコミット（設定済み）
 
    ```bash
    npx wrangler d1 create estimate-poker
    ```
 
-2. 本番 D1 にマイグレーションを適用
+   ```bash
+   npx wrangler d1 create estimate-poker-preview
+   ```
+
+2. マイグレーションを適用（Deploy command でも毎回実行されるので省略可）
 
    ```bash
-   npx wrangler d1 migrations apply DB --remote
+   npm run db:migrate:remote
+   ```
+
+   ```bash
+   npm run db:migrate:preview
    ```
 
 3. （任意）Google ログイン: リダイレクトURI `https://<APP_URLのドメイン>/auth/google/callback` を Google Cloud Console に登録し、シークレットを設定
@@ -96,7 +106,7 @@ GitHub 連携（Workers Builds）で `main` への push 時に自動デプロイ
    | Production branch | `main` |
    | Build command | （空のまま） |
    | Deploy command | `npm run deploy`（D1マイグレーション適用 → デプロイ） |
-   | Non-production branch deploy command | `npx wrangler versions upload`（既定値のまま。プレビューで本番DBのマイグレーションを流さないため） |
+   | Non-production branch deploy command | `npm run deploy:preview`（プレビュー用DBにマイグレーション適用 → `wrangler preview`） |
 
    - Worker 名はダッシュボードと `wrangler.jsonc` の `name`（`estimate-poker`）を一致させてください。一致しないとビルドが失敗します。
    - ビルド用APIトークンに D1 の編集権限がないとマイグレーション適用で失敗します。その場合はトークンに「D1: Edit」を追加してください。
