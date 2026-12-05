@@ -8,7 +8,7 @@ import { CARD_OPTIONS } from '../lib/estimate'
 import { render } from '../lib/render'
 import { LIMITS, safeRedirectPath, validateNickname } from '../lib/validation'
 import { requireUser, setFlash } from '../middleware/auth'
-import { CallbackField, EmptyState, PageHead, SessionList } from '../views/components'
+import { EmptyState, PageHead, SessionList } from '../views/components'
 
 export const homeRoutes = new Hono<AppEnv>()
 
@@ -49,30 +49,16 @@ homeRoutes.get('/', (c) => {
         </div>
         <div class="card start-card">
           <h2>今すぐはじめる</h2>
-          <form method="post" action="/auth/guest" class="stack">
-            <CallbackField value={callbackUrl} />
-            <label for="nickname" class="label">
-              ニックネーム
-            </label>
-            <div class="input-row">
-              <input id="nickname" name="nickname" class="input" placeholder="例: たなか" required maxlength={LIMITS.nickname} />
-              <button type="submit" class="btn btn-primary">
-                ゲストではじめる
-              </button>
-            </div>
-            <p class="help">登録不要。あとからアカウントに引き継げます。</p>
-          </form>
-          <div class="divider">
-            <span>または</span>
-          </div>
+          <p class="muted">セッションを作成するには、ログインまたは新規登録してください。</p>
           <div class="button-row">
             <a href={`/login${callbackUrl ? `?callbackUrl=${encodeURIComponent(callbackUrl)}` : ''}`} class="btn btn-secondary">
               ログイン
             </a>
-            <a href={`/register${callbackUrl ? `?callbackUrl=${encodeURIComponent(callbackUrl)}` : ''}`} class="btn btn-secondary">
+            <a href={`/register${callbackUrl ? `?callbackUrl=${encodeURIComponent(callbackUrl)}` : ''}`} class="btn btn-primary">
               新規登録
             </a>
           </div>
+          <p class="help">ゲストとして参加するには、セッションの共有URL（招待URL）を開いてください。</p>
         </div>
       </div>
     </section>,
