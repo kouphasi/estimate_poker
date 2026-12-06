@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { account, Client, createSession, guest, ORIGIN, uniqueEmail } from './helpers'
+import { account, Client, createSession, guest, loginOptions, ORIGIN, signupWithPasskey, type OptionsRes } from './helpers'
 import { SoftAuthenticator } from './webauthn'
-
-type OptionsRes = { challengeId: string; options: { challenge: string; rp?: { id?: string }; rpId?: string; user?: { id: string } } }
 
 async function registerPasskey(client: Client, name = 'テスト端末'): Promise<SoftAuthenticator> {
   const authenticator = await SoftAuthenticator.create()
@@ -10,21 +8,6 @@ async function registerPasskey(client: Client, name = 'テスト端末'): Promis
   const res = await client.json('/auth/passkey/register/verify', { challengeId, name, response: await authenticator.register(options, ORIGIN) })
   expect(res.status).toBe(200)
   return authenticator
-}
-
-async function loginOptions(client: Client): Promise<OptionsRes> {
-  const res = await client.json('/auth/passkey/login/options')
-  expect(res.status).toBe(200)
-  return (await res.json()) as OptionsRes
-}
-
-async function signupWithPasskey(client: Client, nickname: string, email: string | undefined = uniqueEmail(), callbackUrl?: string) {
-  const authenticator = await SoftAuthenticator.create()
-  const optionsRes = await client.json('/auth/passkey/signup/options', { nickname, email })
-  expect(optionsRes.status).toBe(200)
-  const { challengeId, options } = (await optionsRes.json()) as OptionsRes
-  const res = await client.json('/auth/passkey/signup/verify', { challengeId, callbackUrl, response: await authenticator.register(options, ORIGIN) })
-  return { authenticator, email, res }
 }
 
 describe('パスキー', () => {
@@ -134,7 +117,6 @@ describe('パスキー', () => {
     const html = await new Client().html('/login?callbackUrl=%2Fprojects')
     expect(html).toContain('data-passkey-login')
     expect(html).toContain('data-callback-url="/projects"')
-    expect(html).toContain('autocomplete="email webauthn"')
     expect(html).toContain('/static/passkey.js')
   })
 
@@ -148,7 +130,7 @@ describe('パスキー', () => {
 describe('パスキーでの新規登録', () => {
   it('パスキーだけでアカウントを作成 → ログアウト → パスキーでログイン', async () => {
     const client = new Client()
-    const { authenticator, email, res } = await signupWithPasskey(client, 'パスキー花子', undefined, '/projects')
+    const { authenticator, res } = await signupWithPasskey(client, 'パスキー花子', '/projects')
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ redirectTo: '/projects' })
     const mypage = await client.html('/mypage')
@@ -157,8 +139,6 @@ describe('パスキーでの新規登録', () => {
     expect((await client.get('/projects')).status).toBe(200)
 
     await client.post('/logout')
-    // パスワードは設定されていない
-    expect((await client.post('/login', { email, password: 'password123' })).status).toBe(401)
     const { challengeId, options } = await loginOptions(client)
     const login = await client.json('/auth/passkey/login/verify', { challengeId, response: await authenticator.authenticate(options, ORIGIN) })
     expect(login.status).toBe(200)
@@ -173,8 +153,8 @@ describe('パスキーでの新規登録', () => {
     const authenticator = await SoftAuthenticator.create()
     const optionsRes = await client.json('/auth/passkey/signup/options', {})
     expect(optionsRes.status).toBe(200)
-    const { challengeId, options } = (await optionsRes.json()) as OptionsRes & { options: { user: { name: string } } }
-    expect(options.user.name).toBe('Estimate Poker ユーザー')
+    const { challengeId, options } = (await optionsRes.json()) as OptionsRes
+    expect(options.user?.name).toBe('Estimate Poker ユーザー')
     const res = await client.json('/auth/passkey/signup/verify', {
       challengeId,
       callbackUrl: '/projects',
@@ -184,40 +164,16 @@ describe('パスキーでの新規登録', () => {
     expect((await client.post('/setup-nickname', { nickname: '名無し', callbackUrl: '/projects' })).headers.get('Location')).toBe('/projects')
     expect(await client.html('/mypage')).toContain('名無し')
 
-    // メールアドレスなしのユーザーが複数いても登録できる
-    const other = await signupWithPasskey(new Client(), 'もう一人', '')
+    // ニックネームが同じでも別アカウントとして登録できる
+    const other = await signupWithPasskey(new Client(), '名無し')
     expect(other.res.status).toBe(200)
   })
 
-  it('入力チェック・メールアドレスの重複・ログイン中は登録できない', async () => {
+  it('入力チェック・ログイン中は登録できない', async () => {
     const client = new Client()
     expect((await client.json('/auth/passkey/signup/options', { nickname: 'a'.repeat(51) })).status).toBe(400)
-    expect((await client.json('/auth/passkey/signup/options', { nickname: 'a', email: 'invalid' })).status).toBe(400)
-
-    const { client: acc, email } = await account('既存')
-    const dup = await client.json('/auth/passkey/signup/options', { nickname: 'b', email })
-    expect(dup.status).toBe(400)
-    expect(((await dup.json()) as { error: string }).error).toContain('既に登録されています')
-    expect((await acc.json('/auth/passkey/signup/options', { nickname: 'c', email: uniqueEmail() })).status).toBe(400)
-  })
-
-  it('同じメールアドレスで同時に登録しても1件だけ作られる', async () => {
-    const email = uniqueEmail()
-    const a = new Client()
-    const b = new Client()
-    const optA = (await (await a.json('/auth/passkey/signup/options', { nickname: 'a', email })).json()) as OptionsRes
-    const optB = (await (await b.json('/auth/passkey/signup/options', { nickname: 'b', email })).json()) as OptionsRes
-    const resA = await a.json('/auth/passkey/signup/verify', {
-      challengeId: optA.challengeId,
-      response: await (await SoftAuthenticator.create()).register(optA.options, ORIGIN),
-    })
-    const resB = await b.json('/auth/passkey/signup/verify', {
-      challengeId: optB.challengeId,
-      response: await (await SoftAuthenticator.create()).register(optB.options, ORIGIN),
-    })
-    expect(resA.status).toBe(200)
-    expect(resB.status).toBe(400)
-    expect(b.cookies.has('ep_session')).toBe(false)
+    const { client: acc } = await account('既存')
+    expect((await acc.json('/auth/passkey/signup/options', { nickname: 'c' })).status).toBe(400)
   })
 
   it('ゲストがパスキーで登録するとゲストをそのまま昇格する', async () => {
@@ -235,7 +191,7 @@ describe('パスキーでの新規登録', () => {
   it('チャレンジの使い回し・取り違えはできない', async () => {
     // ゲスト昇格用のチャレンジを別のブラウザで使う
     const g = await guest('ゲスト')
-    const opt = (await (await g.json('/auth/passkey/signup/options', { nickname: 'x', email: uniqueEmail() })).json()) as OptionsRes
+    const opt = (await (await g.json('/auth/passkey/signup/options', { nickname: 'x' })).json()) as OptionsRes
     const other = new Client()
     const stolen = await other.json('/auth/passkey/signup/verify', {
       challengeId: opt.challengeId,
@@ -253,7 +209,7 @@ describe('パスキーでの新規登録', () => {
     expect(res.status).toBe(400)
 
     // 新規登録用チャレンジはアカウントへの追加に使えない
-    const signup = (await (await new Client().json('/auth/passkey/signup/options', { nickname: 'y', email: uniqueEmail() })).json()) as OptionsRes
+    const signup = (await (await new Client().json('/auth/passkey/signup/options', { nickname: 'y' })).json()) as OptionsRes
     const res2 = await acc.json('/auth/passkey/register/verify', {
       challengeId: signup.challengeId,
       response: await (await SoftAuthenticator.create()).register(signup.options, ORIGIN),

@@ -1,6 +1,0 @@
-# ローカル開発用のシークレット。`.dev.vars` にコピーして使う（コミットしない）
-# 本番は `wrangler secret put GOOGLE_CLIENT_SECRET` などで設定する
-
-# Google OAuth（任意。未設定ならGoogleログインボタンは表示されない）
-GOOGLE_CLIENT_ID=""
-GOOGLE_CLIENT_SECRET=""

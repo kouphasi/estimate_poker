@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { RoomState } from '../src/shared/room'
-import { account, Client, createSession, guest } from './helpers'
+import { account, Client, createSession, guest, loginWithPasskey } from './helpers'
 
 async function state(client: Client, token: string): Promise<RoomState> {
   const res = await client.api(`/sessions/${token}/state`)
@@ -159,9 +159,9 @@ describe('セキュリティ', () => {
   })
 
   it('callbackUrl で外部へリダイレクトしない', async () => {
-    const { client, email } = await account('a')
+    const { client, authenticator } = await account('a')
     await client.post('/logout')
-    const res = await client.post('/login', { email, password: 'password123', callbackUrl: '//evil.example' })
-    expect(res.headers.get('Location')).toBe('/mypage')
+    const res = await loginWithPasskey(client, authenticator, '//evil.example')
+    expect(await res.json()).toEqual({ redirectTo: '/mypage' })
   })
 })

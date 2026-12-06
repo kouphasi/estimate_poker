@@ -266,7 +266,6 @@ projectRoutes.get('/projects/:projectId', async (c) => {
                   <li>
                     <div>
                       <strong>{r.nickname}</strong>
-                      <div class="muted small">{r.email}</div>
                     </div>
                     <div class="button-row">
                       <form method="post" action={`/projects/${project.id}/requests/${r.id}/approve`} class="inline">
@@ -413,7 +412,6 @@ projectRoutes.get('/projects/:projectId/members', async (c) => {
                   <span class="avatar">{m.nickname.slice(0, 1)}</span> {m.nickname}
                 </span>
                 <span class="list-meta">
-                  {role === 'OWNER' && m.email && <span>{m.email}</span>}
                   <span>参加 {formatDate(m.joinedAt)}</span>
                 </span>
               </div>
