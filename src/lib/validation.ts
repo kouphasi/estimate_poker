@@ -3,6 +3,7 @@ export const LIMITS = {
   projectName: 100,
   projectDescription: 500,
   sessionName: 100,
+  passkeyName: 50,
   passwordMin: 8,
   passwordMax: 128,
 } as const
@@ -52,6 +53,13 @@ export function validateSessionName(value: unknown): Result<string | null> {
   const v = str(value)
   if (v.length > LIMITS.sessionName) return { ok: false, error: `セッション名は${LIMITS.sessionName}文字以内で入力してください` }
   return { ok: true, value: v || null }
+}
+
+/** パスキーの表示名（空なら fallback） */
+export function validatePasskeyName(value: unknown, fallback: string): Result<string> {
+  const v = str(value)
+  if (v.length > LIMITS.passkeyName) return { ok: false, error: `パスキー名は${LIMITS.passkeyName}文字以内で入力してください` }
+  return { ok: true, value: v || fallback }
 }
 
 /** オープンリダイレクト防止: 同一オリジンの相対パスのみ許可 */

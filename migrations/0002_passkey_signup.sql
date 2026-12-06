@@ -1,0 +1,1 @@
+ALTER TABLE `webauthn_challenges` ADD `pending_user` text;

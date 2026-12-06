@@ -4,7 +4,7 @@ import * as esbuild from 'esbuild'
 const watch = process.argv.includes('--watch')
 
 const options = {
-  entryPoints: { room: 'src/client/room.tsx', app: 'src/client/app.ts' },
+  entryPoints: { room: 'src/client/room.tsx', app: 'src/client/app.ts', passkey: 'src/client/passkey.ts' },
   outdir: 'public/static',
   bundle: true,
   format: 'esm',

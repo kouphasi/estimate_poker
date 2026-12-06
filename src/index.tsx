@@ -4,6 +4,7 @@ import { HTTPException } from 'hono/http-exception'
 import { secureHeaders } from 'hono/secure-headers'
 import { deleteExpiredAuthSessions } from './db/authSessions'
 import { createDb } from './db/client'
+import { deleteExpiredChallenges } from './db/passkeys'
 import type { AppEnv } from './env'
 import { render } from './lib/render'
 import { loadFlash, loadUser, withDb } from './middleware/auth'
@@ -11,6 +12,7 @@ import { apiRoutes } from './routes/api'
 import { authRoutes } from './routes/auth'
 import { estimateRoutes } from './routes/estimate'
 import { homeRoutes } from './routes/home'
+import { passkeyRoutes } from './routes/passkey'
 import { projectRoutes } from './routes/projects'
 import { sessionRoutes } from './routes/sessions'
 import { EmptyState } from './views/components'
@@ -28,6 +30,7 @@ app.get('/healthz', (c) => c.text('ok'))
 
 app.route('/', homeRoutes)
 app.route('/', authRoutes)
+app.route('/', passkeyRoutes)
 app.route('/', sessionRoutes)
 app.route('/', estimateRoutes)
 app.route('/', projectRoutes)
@@ -66,9 +69,10 @@ app.onError((err, c) => {
 
 export default {
   fetch: app.fetch,
-  // 期限切れのログインセッションを毎日掃除（wrangler.jsonc の triggers.crons で有効化）
+  // 期限切れのログインセッションとパスキーのチャレンジを毎日掃除（wrangler.jsonc の triggers.crons で有効化）
   async scheduled(_event, env, ctx) {
-    ctx.waitUntil(deleteExpiredAuthSessions(createDb(env.DB)))
+    const db = createDb(env.DB)
+    ctx.waitUntil(Promise.all([deleteExpiredAuthSessions(db), deleteExpiredChallenges(db)]))
   },
 } satisfies ExportedHandler<AppEnv['Bindings']>
 

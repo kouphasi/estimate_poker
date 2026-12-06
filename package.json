@@ -20,6 +20,8 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@simplewebauthn/browser": "^14.0.0",
+    "@simplewebauthn/server": "^14.1.0",
     "bcryptjs": "^3.0.3",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.23"
@@ -27,6 +29,7 @@
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.10.3",
     "@cloudflare/workers-types": "^5.20261203.1",
+    "@levischuck/tiny-cbor": "^0.4.2",
     "drizzle-kit": "^0.31.11",
     "esbuild": "^0.28.2",
     "typescript": "5.9.3",
