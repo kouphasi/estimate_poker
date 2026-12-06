@@ -92,7 +92,7 @@ export function parseTransports(value: string | null): string[] | undefined {
 export type ChallengeType = 'registration' | 'authentication'
 
 /** パスキーでの新規登録で作成するユーザー。guestId があれば id === guestId */
-export type PendingUser = { id: string; email: string; nickname: string; guestId?: string }
+export type PendingUser = { id: string; email: string | null; nickname: string; guestId?: string }
 
 /** チャレンジを保存し、その ID を返す */
 export async function createChallenge(

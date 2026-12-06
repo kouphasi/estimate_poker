@@ -53,6 +53,8 @@ function isCredentialJson(value: unknown): boolean {
   return Boolean(value && typeof value === 'object' && typeof (value as { id?: unknown }).id === 'string')
 }
 
+const isFilled = (value: unknown) => typeof value === 'string' && value.trim() !== ''
+
 const fail = (c: Context<AppEnv>, error: string, status: 400 | 401 = 400) => c.json({ error }, status)
 
 // ---------------------------------------------------------------- 登録（ログイン中のアカウントに追加）
@@ -129,24 +131,35 @@ passkeyRoutes.post('/auth/passkey/signup/options', async (c) => {
   const current = c.get('user')
   if (current && !current.isGuest) return fail(c, '既にログインしています')
   const body = await readJson(c)
-  const nickname = validateNickname(body.nickname)
-  if (!nickname.ok) return fail(c, nickname.error)
-  const email = validateEmail(body.email)
-  if (!email.ok) return fail(c, email.error)
+  // ニックネーム・メールアドレスはどちらも任意。ニックネームが空なら登録後に設定画面へ進む
+  let nickname = current?.nickname ?? ''
+  if (isFilled(body.nickname)) {
+    const v = validateNickname(body.nickname)
+    if (!v.ok) return fail(c, v.error)
+    nickname = v.value
+  }
+  let email: string | null = null
+  if (isFilled(body.email)) {
+    const v = validateEmail(body.email)
+    if (!v.ok) return fail(c, v.error)
+    email = v.value
+  }
   const db = c.var.db
-  if (await findUserByEmail(db, email.value)) return fail(c, 'このメールアドレスは既に登録されています')
+  if (email && (await findUserByEmail(db, email))) return fail(c, 'このメールアドレスは既に登録されています')
 
   // ゲストはそのままアカウントに昇格させる（作成済みのセッションを引き継ぐ）
   const pendingUser: PendingUser = current
-    ? { id: current.id, email: email.value, nickname: nickname.value, guestId: current.id }
-    : { id: newId(), email: email.value, nickname: nickname.value }
+    ? { id: current.id, email, nickname, guestId: current.id }
+    : { id: newId(), email, nickname }
   const { rpID } = relyingParty(c)
+  // userName はパスワードマネージャーでの表示名になる
+  const userName = email ?? (nickname || `${RP_NAME} ユーザー`)
   const options = await generateRegistrationOptions({
     rpName: RP_NAME,
     rpID,
     userID: new TextEncoder().encode(pendingUser.id),
-    userName: pendingUser.email,
-    userDisplayName: pendingUser.nickname,
+    userName,
+    userDisplayName: nickname || userName,
     attestationType: 'none',
     authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
   })
@@ -184,7 +197,7 @@ passkeyRoutes.post('/auth/passkey/signup/verify', async (c) => {
 
   const { credential, credentialBackedUp } = verification.registrationInfo
   if (await findPasskeyById(db, credential.id)) return fail(c, 'このパスキーは既に登録されています')
-  if (await findUserByEmail(db, pending.email)) return fail(c, 'このメールアドレスは既に登録されています')
+  if (pending.email && (await findUserByEmail(db, pending.email))) return fail(c, 'このメールアドレスは既に登録されています')
   try {
     await createAccountWithPasskey(db, pending, {
       id: credential.id,
@@ -200,8 +213,10 @@ passkeyRoutes.post('/auth/passkey/signup/verify', async (c) => {
     return fail(c, 'アカウントを作成できませんでした。もう一度お試しください')
   }
   await signIn(c, pending.id)
+  const redirectTo = safeRedirectPath(body.callbackUrl)
+  if (!pending.nickname) return c.json({ redirectTo: `/setup-nickname?callbackUrl=${encodeURIComponent(redirectTo)}` })
   setFlash(c, 'success', 'アカウントを登録しました')
-  return c.json({ redirectTo: safeRedirectPath(body.callbackUrl) })
+  return c.json({ redirectTo })
 })
 
 // ---------------------------------------------------------------- ログイン

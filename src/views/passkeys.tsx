@@ -37,7 +37,7 @@ export const PasskeySignupButton: FC<{ callbackUrl?: string }> = ({ callbackUrl 
       <PasskeyIcon />
       パスキーで登録（パスワード不要）
     </button>
-    <p class="help">ニックネームとメールアドレスを入力して押してください。指紋・顔認証・端末のPINでログインできるようになります。</p>
+    <p class="help">入力は不要です（ニックネーム・メールアドレスは入力すればそのまま使います）。指紋・顔認証・端末のPINでログインできるようになります。</p>
   </div>
 )
 

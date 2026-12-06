@@ -128,15 +128,15 @@ function setupSignup() {
     const scope = button.closest('[data-passkey]')
     const nickname = document.querySelector<HTMLInputElement>('#nickname')
     const email = document.querySelector<HTMLInputElement>('#email')
-    // パスワード欄は不要なので、フォーム全体ではなく2つの欄だけ検証する
-    if (!nickname?.reportValidity() || !email?.reportValidity()) return
+    // ニックネーム・メールアドレスは任意。入力されたメールアドレスの形式だけ確認する
+    if (email?.validity.typeMismatch && !email.reportValidity()) return
     showError(scope, null)
     button.disabled = true
     try {
       const { challengeId, options } = await postJson<{
         challengeId: string
         options: Parameters<typeof startRegistration>[0]['optionsJSON']
-      }>('/auth/passkey/signup/options', { nickname: nickname.value, email: email.value })
+      }>('/auth/passkey/signup/options', { nickname: nickname?.value ?? '', email: email?.value ?? '' })
       const response = await startRegistration({ optionsJSON: options })
       const { redirectTo } = await postJson<{ redirectTo: string }>('/auth/passkey/signup/verify', {
         challengeId,

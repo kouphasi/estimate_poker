@@ -18,7 +18,7 @@ async function loginOptions(client: Client): Promise<OptionsRes> {
   return (await res.json()) as OptionsRes
 }
 
-async function signupWithPasskey(client: Client, nickname: string, email = uniqueEmail(), callbackUrl?: string) {
+async function signupWithPasskey(client: Client, nickname: string, email: string | undefined = uniqueEmail(), callbackUrl?: string) {
   const authenticator = await SoftAuthenticator.create()
   const optionsRes = await client.json('/auth/passkey/signup/options', { nickname, email })
   expect(optionsRes.status).toBe(200)
@@ -168,9 +168,30 @@ describe('パスキーでの新規登録', () => {
     expect(await client.html('/mypage')).toContain('パスキー</span>')
   })
 
+  it('何も入力せずに登録 → ニックネーム設定へ進む', async () => {
+    const client = new Client()
+    const authenticator = await SoftAuthenticator.create()
+    const optionsRes = await client.json('/auth/passkey/signup/options', {})
+    expect(optionsRes.status).toBe(200)
+    const { challengeId, options } = (await optionsRes.json()) as OptionsRes & { options: { user: { name: string } } }
+    expect(options.user.name).toBe('Estimate Poker ユーザー')
+    const res = await client.json('/auth/passkey/signup/verify', {
+      challengeId,
+      callbackUrl: '/projects',
+      response: await authenticator.register(options, ORIGIN),
+    })
+    expect(await res.json()).toEqual({ redirectTo: '/setup-nickname?callbackUrl=%2Fprojects' })
+    expect((await client.post('/setup-nickname', { nickname: '名無し', callbackUrl: '/projects' })).headers.get('Location')).toBe('/projects')
+    expect(await client.html('/mypage')).toContain('名無し')
+
+    // メールアドレスなしのユーザーが複数いても登録できる
+    const other = await signupWithPasskey(new Client(), 'もう一人', '')
+    expect(other.res.status).toBe(200)
+  })
+
   it('入力チェック・メールアドレスの重複・ログイン中は登録できない', async () => {
     const client = new Client()
-    expect((await client.json('/auth/passkey/signup/options', { nickname: '', email: uniqueEmail() })).status).toBe(400)
+    expect((await client.json('/auth/passkey/signup/options', { nickname: 'a'.repeat(51) })).status).toBe(400)
     expect((await client.json('/auth/passkey/signup/options', { nickname: 'a', email: 'invalid' })).status).toBe(400)
 
     const { client: acc, email } = await account('既存')
