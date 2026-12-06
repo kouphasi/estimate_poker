@@ -33,7 +33,7 @@ npm run deploy:preview   # プレビュー用D1マイグレーション適用 �
 ## 規約
 
 - パスキー（WebAuthn）は `src/routes/passkey.ts`。チャレンジは `webauthn_challenges` で使い捨て、RP ID は `appOrigin(c)` のホスト名。
-- 認証: `c.get('user')`（`CurrentUser | null`）。ガードは `requireUser`（ゲスト可）と `requireAccount`（ゲスト不可、プロジェクト機能）。
+- 認証: `c.get('user')`（`CurrentUser | null`）。ガードは `requireUser`（ゲスト可。ゲストはセッション共有URLの `/estimate/:shareToken/join` でのみ作成される）と `requireAccount`（ゲスト不可、プロジェクト機能）。
 - userId をクライアントから受け取らない。常に Cookie セッション由来のユーザーを使う。
 - セッションの操作権限はサーバー側（`canControlSession`）で判定。公開前の他人の見積もり値は API で返さない。
 - プロジェクトの非メンバーには 404 を返す（存在を隠す）。オーナー専用操作は `ownerOnly`。

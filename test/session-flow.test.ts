@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { RoomState } from '../src/shared/room'
-import { Client, createSession, guest } from './helpers'
+import { account, Client, createSession, guest } from './helpers'
 
 async function state(client: Client, token: string): Promise<RoomState> {
   const res = await client.api(`/sessions/${token}/state`)
@@ -8,8 +8,8 @@ async function state(client: Client, token: string): Promise<RoomState> {
   return res.json()
 }
 
-describe('ゲストログイン', () => {
-  it('ニックネームでログインしてマイページを開ける', async () => {
+describe('ゲスト', () => {
+  it('招待URLからニックネームで参加してマイページを開ける', async () => {
     const client = await guest('たなか')
     expect(client.cookies.has('ep_session')).toBe(true)
     const html = await client.html('/mypage')
@@ -22,10 +22,28 @@ describe('ゲストログイン', () => {
     expect(res.headers.get('Location')).toBe('/?callbackUrl=%2Fmypage')
   })
 
-  it('空のニックネームは拒否', async () => {
+  it('招待URL以外からはゲスト登録できない', async () => {
     const client = new Client()
-    const res = await client.post('/auth/guest', { nickname: '  ' })
-    expect(res.headers.get('Location')).toBe('/')
+    const res = await client.post('/auth/guest', { nickname: 'たなか' })
+    expect(res.status).toBe(404)
+    expect(client.cookies.has('ep_session')).toBe(false)
+    const landing = await client.html('/')
+    expect(landing).not.toContain('action="/auth/guest"')
+  })
+
+  it('存在しない招待URLからはゲスト登録できない', async () => {
+    const client = new Client()
+    const res = await client.post('/estimate/unknown-token/join', { nickname: 'たなか' })
+    expect(res.status).toBe(404)
+    expect(client.cookies.has('ep_session')).toBe(false)
+  })
+
+  it('空のニックネームは拒否', async () => {
+    const { client: owner } = await account('オーナー')
+    const token = await createSession(owner)
+    const client = new Client()
+    const res = await client.post(`/estimate/${token}/join`, { nickname: '  ' })
+    expect(res.status).toBe(400)
     expect(client.cookies.has('ep_session')).toBe(false)
   })
 
@@ -41,7 +59,7 @@ describe('ゲストログイン', () => {
 
 describe('見積もりセッション', () => {
   it('作成 → 参加 → 投票 → 公開 → 確定 → 再投票', async () => {
-    const owner = await guest('オーナー')
+    const { client: owner } = await account('オーナー')
     const token = await createSession(owner, { name: 'ログイン画面' })
 
     // ルームページに初期データが埋め込まれる
@@ -105,7 +123,7 @@ describe('見積もりセッション', () => {
   })
 
   it('オーナーは参加者を外せる', async () => {
-    const owner = await guest('オーナー')
+    const { client: owner } = await account('オーナー')
     const token = await createSession(owner)
     const member = new Client()
     await member.post(`/estimate/${token}/join`, { nickname: 'メンバー' })
@@ -116,7 +134,7 @@ describe('見積もりセッション', () => {
   })
 
   it('オーナーのみ削除でき、削除後は404', async () => {
-    const owner = await guest('オーナー')
+    const { client: owner } = await account('オーナー')
     const token = await createSession(owner)
     const other = await guest('他人')
     await other.post(`/sessions/${token}/delete`)
@@ -127,7 +145,7 @@ describe('見積もりセッション', () => {
   })
 
   it('未ログインの API 呼び出しは 401', async () => {
-    const owner = await guest('オーナー')
+    const { client: owner } = await account('オーナー')
     const token = await createSession(owner)
     expect((await new Client().api(`/sessions/${token}/state`)).status).toBe(401)
   })
@@ -141,8 +159,9 @@ describe('セキュリティ', () => {
   })
 
   it('callbackUrl で外部へリダイレクトしない', async () => {
-    const client = new Client()
-    const res = await client.post('/auth/guest', { nickname: 'a', callbackUrl: '//evil.example' })
+    const { client, email } = await account('a')
+    await client.post('/logout')
+    const res = await client.post('/login', { email, password: 'password123', callbackUrl: '//evil.example' })
     expect(res.headers.get('Location')).toBe('/mypage')
   })
 })

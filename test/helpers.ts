@@ -71,10 +71,15 @@ export function uniqueEmail(prefix = 'user'): string {
   return `${prefix}${Date.now()}${seq++}@example.com`
 }
 
-export async function guest(nickname: string): Promise<Client> {
+/**
+ * 招待URL（セッションの共有URL）からゲストとして参加したクライアントを返す。
+ * shareToken を省略すると、別アカウントが作成したセッションに参加する。
+ */
+export async function guest(nickname: string, shareToken?: string): Promise<Client> {
+  const token = shareToken ?? (await createSession((await account('招待者')).client))
   const client = new Client()
-  const res = await client.post('/auth/guest', { nickname })
-  if (res.status !== 302) throw new Error(`guest login failed: ${res.status}`)
+  const res = await client.post(`/estimate/${token}/join`, { nickname })
+  if (res.status !== 302 || !client.cookies.has('ep_session')) throw new Error(`guest join failed: ${res.status}`)
   return client
 }
 
