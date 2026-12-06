@@ -3,7 +3,6 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import type { FC } from 'hono/jsx'
 import {
   createAccountUser,
-  createGuestUser,
   findUserByEmail,
   findUserByOAuthAccount,
   linkOAuthAccount,
@@ -223,21 +222,7 @@ authRoutes.post('/register', async (c) => {
   return c.redirect(safeRedirectPath(callbackUrl))
 })
 
-// ---------------------------------------------------------------- ゲスト / ログアウト
-
-authRoutes.post('/auth/guest', async (c) => {
-  const form = await c.req.parseBody()
-  const callbackUrl = typeof form.callbackUrl === 'string' ? form.callbackUrl : undefined
-  const nickname = validateNickname(form.nickname)
-  if (!nickname.ok) {
-    setFlash(c, 'error', nickname.error)
-    return c.redirect(callbackUrl ? `/?callbackUrl=${encodeURIComponent(callbackUrl)}` : '/')
-  }
-  const user = await createGuestUser(c.var.db, nickname.value)
-  await signIn(c, user.id)
-  setFlash(c, 'success', `ようこそ、${user.nickname}さん`)
-  return c.redirect(safeRedirectPath(callbackUrl))
-})
+// ---------------------------------------------------------------- ログアウト
 
 authRoutes.post('/logout', async (c) => {
   await signOut(c)
