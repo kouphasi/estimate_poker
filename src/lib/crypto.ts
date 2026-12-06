@@ -1,5 +1,3 @@
-import bcrypt from 'bcryptjs'
-
 const encoder = new TextEncoder()
 
 export function base64urlEncode(bytes: Uint8Array): string {
@@ -37,57 +35,4 @@ export function newShareToken(): string {
 export async function sha256Hex(input: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', encoder.encode(input))
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
-}
-
-function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false
-  let diff = 0
-  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i]
-  return diff === 0
-}
-
-// Workers の PBKDF2 は最大 100,000 回まで
-const PBKDF2_ITERATIONS = 100_000
-const PBKDF2_PREFIX = 'pbkdf2-sha256'
-
-async function pbkdf2(password: string, salt: Uint8Array<ArrayBuffer>, iterations: number): Promise<Uint8Array> {
-  const key = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits'])
-  const bits = await crypto.subtle.deriveBits(
-    { name: 'PBKDF2', hash: 'SHA-256', salt, iterations },
-    key,
-    256,
-  )
-  return new Uint8Array(bits)
-}
-
-/** パスワードをハッシュ化（PBKDF2-SHA256） */
-export async function hashPassword(password: string): Promise<string> {
-  const salt = new Uint8Array(16)
-  crypto.getRandomValues(salt)
-  const hash = await pbkdf2(password, salt, PBKDF2_ITERATIONS)
-  return `${PBKDF2_PREFIX}$${PBKDF2_ITERATIONS}$${base64urlEncode(salt)}$${base64urlEncode(hash)}`
-}
-
-/**
- * パスワードを検証する。
- * 旧Next.js版（bcrypt）から移行したハッシュも検証でき、その場合は needsRehash=true を返す。
- */
-export async function verifyPassword(
-  password: string,
-  stored: string,
-): Promise<{ ok: boolean; needsRehash: boolean }> {
-  if (stored.startsWith(`${PBKDF2_PREFIX}$`)) {
-    const [, iterStr, saltStr, hashStr] = stored.split('$')
-    const iterations = Number(iterStr)
-    if (!Number.isInteger(iterations) || !saltStr || !hashStr) return { ok: false, needsRehash: false }
-    const expected = base64urlDecode(hashStr)
-    const actual = await pbkdf2(password, base64urlDecode(saltStr), iterations)
-    const ok = timingSafeEqual(actual, expected)
-    return { ok, needsRehash: ok && iterations !== PBKDF2_ITERATIONS }
-  }
-  if (/^\$2[aby]\$/.test(stored)) {
-    const ok = await bcrypt.compare(password, stored)
-    return { ok, needsRehash: ok }
-  }
-  return { ok: false, needsRehash: false }
 }

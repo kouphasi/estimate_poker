@@ -4,8 +4,6 @@ export const LIMITS = {
   projectDescription: 500,
   sessionName: 100,
   passkeyName: 50,
-  passwordMin: 8,
-  passwordMax: 128,
 } as const
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string }
@@ -18,22 +16,6 @@ export function validateNickname(value: unknown): Result<string> {
   const v = str(value)
   if (!v) return { ok: false, error: 'ニックネームを入力してください' }
   if (v.length > LIMITS.nickname) return { ok: false, error: `ニックネームは${LIMITS.nickname}文字以内で入力してください` }
-  return { ok: true, value: v }
-}
-
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-
-export function validateEmail(value: unknown): Result<string> {
-  const v = str(value).toLowerCase()
-  if (!v) return { ok: false, error: 'メールアドレスを入力してください' }
-  if (v.length > 254 || !EMAIL_RE.test(v)) return { ok: false, error: 'メールアドレスの形式が正しくありません' }
-  return { ok: true, value: v }
-}
-
-export function validatePassword(value: unknown): Result<string> {
-  const v = typeof value === 'string' ? value : ''
-  if (v.length < LIMITS.passwordMin) return { ok: false, error: `パスワードは${LIMITS.passwordMin}文字以上で入力してください` }
-  if (v.length > LIMITS.passwordMax) return { ok: false, error: `パスワードは${LIMITS.passwordMax}文字以内で入力してください` }
   return { ok: true, value: v }
 }
 

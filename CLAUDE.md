@@ -32,13 +32,13 @@ npm run deploy:preview   # プレビュー用D1マイグレーション適用 �
 
 ## 規約
 
-- パスキー（WebAuthn）は `src/routes/passkey.ts`（パスキーだけでの新規登録・既存アカウントへの追加・ログイン）。パスキーのみのユーザーは `password_hash` が null。チャレンジは `webauthn_challenges` で使い捨て、RP ID は `appOrigin(c)` のホスト名。
+- 認証はパスキー（WebAuthn）のみ。メールアドレス・パスワード・外部ID連携は持たない。WebAuthn のやり取りは `src/routes/passkey.ts`（新規登録・既存アカウントへの追加・ログイン）、画面は `src/routes/auth.tsx`。最後のパスキーは削除不可。チャレンジは `webauthn_challenges` で使い捨て、RP ID は `appOrigin(c)` のホスト名。
 - 認証: `c.get('user')`（`CurrentUser | null`）。ガードは `requireUser`（ゲスト可。ゲストはセッション共有URLの `/estimate/:shareToken/join` でのみ作成される）と `requireAccount`（ゲスト不可、プロジェクト機能）。
 - userId をクライアントから受け取らない。常に Cookie セッション由来のユーザーを使う。
 - セッションの操作権限はサーバー側（`canControlSession`）で判定。公開前の他人の見積もり値は API で返さない。
 - プロジェクトの非メンバーには 404 を返す（存在を隠す）。オーナー専用操作は `ownerOnly`。
 - `callbackUrl` / `redirectTo` は必ず `safeRedirectPath` を通す。
-- 入力検証は `src/lib/validation.ts` に集約（ニックネーム50文字、プロジェクト名100文字、説明500文字、セッション名100文字、パスワード8文字以上）。
+- 入力検証は `src/lib/validation.ts` に集約（ニックネーム50文字、プロジェクト名100文字、説明500文字、セッション名100文字、パスキー名50文字）。
 - スキーマ変更は `src/db/schema.ts` を編集 → `npm run db:generate` → `npm run db:migrate:local`。生成済みのマイグレーションは編集しない。CI が生成漏れを検出する。
 - UI文言は日本語。コミットメッセージは `feat:`, `fix:`, `refactor:`, `docs:` 形式。
 
@@ -48,10 +48,7 @@ npm run deploy:preview   # プレビュー用D1マイグレーション適用 �
 | --- | --- | --- |
 | `DB` | D1 binding | メインDB（プレビューでは `estimate-poker-preview`） |
 | `ASSETS` | Assets binding | `public/` |
-| `APP_URL` | var | 公開URL（OAuthリダイレクト・招待URL生成・パスキーのRP ID、空ならリクエストURLから推測） |
-| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | secret | 任意。両方あるとGoogleログインが有効 |
-
-ローカルのシークレットは `.dev.vars`（`.dev.vars.example` を参照、コミットしない）。
+| `APP_URL` | var | 公開URL（招待URL生成・パスキーのRP ID、空ならリクエストURLから推測） |
 
 ## デプロイ
 
@@ -60,5 +57,4 @@ Cloudflare Workers Builds（GitHub連携）で `main` から自動デプロイ�
 ## 注意点
 
 - npm の peer 依存解決バグを避けるため `.npmrc` に `legacy-peer-deps=true` を設定している。
-- Workers の PBKDF2 は最大 100,000 回。これを超える値にしない。
 - リアルタイム同期はポーリング（2秒）。WebSocket 化する場合は Durable Objects を使う想定（ARCHITECTURE.md 参照）。

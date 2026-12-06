@@ -1,28 +1,35 @@
 import { describe, expect, it } from 'vitest'
 import type { RoomState } from '../src/shared/room'
-import { account, Client, createSession, guest, uniqueEmail } from './helpers'
+import { account, Client, createSession, guest, loginWithPasskey, signupWithPasskey } from './helpers'
 
 describe('アカウント', () => {
-  it('登録 → ログアウト → ログイン（誤パスワードは401）', async () => {
-    const { client, email } = await account('すずき')
+  it('パスキーで登録 → ログアウト → パスキーでログイン', async () => {
+    const { client, authenticator } = await account('すずき')
     await client.post('/logout')
-    expect((await client.post('/login', { email, password: 'wrong-password' })).status).toBe(401)
-    const res = await client.post('/login', { email: email.toUpperCase(), password: 'password123', callbackUrl: '/projects' })
-    expect(res.status).toBe(302)
-    expect(res.headers.get('Location')).toBe('/projects')
+    expect(client.cookies.has('ep_session')).toBe(false)
+    const res = await loginWithPasskey(client, authenticator, '/projects')
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ redirectTo: '/projects' })
+    expect((await client.get('/projects')).status).toBe(200)
   })
 
-  it('同じメールアドレスは登録できない', async () => {
-    const { email } = await account('a')
-    const res = await new Client().post('/register', { nickname: 'b', email, password: 'password123', passwordConfirm: 'password123' })
-    expect(res.status).toBe(400)
-    expect(await res.text()).toContain('既に登録されています')
+  it('メールアドレス・パスワードでのログイン・登録はできない', async () => {
+    const client = new Client()
+    expect((await client.post('/login', { email: 'a@example.com', password: 'password123' })).status).toBe(404)
+    expect((await client.post('/register', { nickname: 'a', email: 'a@example.com', password: 'password123', passwordConfirm: 'password123' })).status).toBe(404)
+    expect((await client.get('/auth/google')).status).toBe(404)
+    const login = await client.html('/login')
+    expect(login).not.toContain('type="password"')
+    expect(login).not.toContain('type="email"')
+    const register = await client.html('/register')
+    expect(register).not.toContain('type="password"')
+    expect(register).not.toContain('type="email"')
   })
 
   it('ゲストが登録するとセッションを引き継ぐ', async () => {
     const client = await guest('ゲスト')
     const token = await createSession(client, { name: '引き継ぎテスト' })
-    await client.post('/register', { nickname: 'ゲスト', email: uniqueEmail(), password: 'password123', passwordConfirm: 'password123' })
+    await signupWithPasskey(client, 'ゲスト')
     const html = await client.html('/mypage')
     expect(html).toContain('引き継ぎテスト')
     expect(html).not.toContain('ゲストとして利用中')
@@ -31,11 +38,11 @@ describe('アカウント', () => {
   })
 
   it('ゲストが既存アカウントにログインするとデータを統合する', async () => {
-    const { client: acc, email } = await account('本人')
+    const { client: acc, authenticator } = await account('本人')
     await acc.post('/logout')
     const g = await guest('一時')
     const token = await createSession(g, { name: '統合テスト' })
-    await g.post('/login', { email, password: 'password123' })
+    await loginWithPasskey(g, authenticator)
     expect(await g.html('/mypage')).toContain('統合テスト')
     expect(((await (await g.api(`/sessions/${token}/state`)).json()) as RoomState).me.nickname).toBe('本人')
   })

@@ -129,7 +129,7 @@ estimateRoutes.post('/estimate/:shareToken/join', async (c) => {
     }
     const created = await createGuestUser(db, nickname.value)
     await signIn(c, created.id)
-    user = { id: created.id, nickname: created.nickname, email: null, isGuest: true }
+    user = { id: created.id, nickname: created.nickname, isGuest: true }
     setFlash(c, 'success', `${created.nickname}さんとして参加しました`)
   }
   await ensureParticipant(db, session.id, user.id)

@@ -25,7 +25,7 @@ src/
 ├── env.ts               # Bindings / コンテキスト変数の型
 ├── routes/              # プレゼンテーション層（Hono のルート）
 │   ├── home.tsx         # ランディング、マイページ
-│   ├── auth.tsx         # ログイン、登録、ログアウト、Google OAuth、ニックネーム設定
+│   ├── auth.tsx         # ログイン・新規登録画面、ログアウト、ニックネーム設定
 │   ├── passkey.ts       # パスキー（WebAuthn）の登録・ログイン・削除
 │   ├── sessions.tsx     # セッション一覧・作成・削除
 │   ├── estimate.tsx     # 見積もりルーム（SSRの枠 + 参加フォーム）
@@ -43,7 +43,7 @@ src/
 └── client/              # ブラウザ用（esbuild で public/static/ にバンドル）
     ├── room.tsx         # 見積もりルーム（hono/jsx/dom）
     ├── app.ts           # 確認ダイアログ・コピーなどの小さな拡張
-    └── passkey.ts       # パスキーのログイン（ボタン/オートフィル）と登録
+    └── passkey.ts       # パスキーのログイン・新規登録・追加
 migrations/              # drizzle-kit が生成する D1 マイグレーション（meta/ はスナップショット）
 test/                    # Vitest（Workers ランタイム上で実行）
 ```
@@ -55,11 +55,10 @@ test/                    # Vitest（Workers ランタイム上で実行）
 - **ログインセッション**: ランダムな 32 バイトのトークンを `ep_session` Cookie（HttpOnly, SameSite=Lax, HTTPS時Secure, 30日）に入れ、D1 の `auth_sessions` にはその SHA-256 のみを保存します。ログアウトで即時失効、期限切れは毎日の cron で削除。
 - **ゲストは招待URLからのみ**: ゲストユーザーはセッションの共有URL（`POST /estimate/:shareToken/join`）からのみ作成されます。トップページからのゲスト登録はありません。
 - **ゲストも全員サーバー側のユーザー**: ゲスト参加時にもユーザーとセッションを発行するため、クライアントが userId を送る必要はありません（旧版のなりすまし問題を解消）。
-- **ゲスト → アカウント**: ゲストのまま登録するとユーザーをそのまま昇格。ゲストで既存アカウントにログイン（パスワード/Google）するとセッションのオーナー権と見積もりを統合します。
+- **ゲスト → アカウント**: ゲストのまま登録するとユーザーをそのまま昇格。ゲストで既存アカウントにパスキーでログインするとセッションのオーナー権と見積もりを統合します。
 - **セッション操作の権限**: セッション作成者、またはセッションが属するプロジェクトのオーナー（`canControlSession`）。旧版の localStorage の ownerToken は廃止。
 - **プロジェクト**: 閲覧・セッション作成はメンバー（OWNER/MEMBER）、編集・削除・招待・承認・メンバー削除はオーナーのみ。非メンバーには存在自体を隠して 404 を返します。
-- **パスキー**: `@simplewebauthn/server` / `@simplewebauthn/browser` で WebAuthn を実装。新規登録画面の「パスキーで登録」だけでパスキーのみのアカウントを作成できるほか（ニックネーム・メールアドレスは任意。ニックネームが空なら登録後に `/setup-nickname` へ進む）（ゲストならそのまま昇格）、既存アカウントにはマイページから追加できます（ゲスト不可）。新規登録の作成予定ユーザーはチャレンジの `pending_user` に保存し、verify 成功時にユーザーとパスキーを `db.batch` で同時に作成します。ログインはユーザー名なし（discoverable credential、`userVerification: required`）。ログイン画面ではボタンに加えてメール欄のオートフィル（conditional UI）からも選べます。チャレンジは `webauthn_challenges` に5分の期限付きで保存し、verify 時に削除して使い捨てにします（期限切れは cron で削除）。RP ID は `APP_URL`（空ならリクエストURL）のホスト名なので、ドメインを変えると既存のパスキーは使えなくなります。Worker Previews で登録したパスキーはそのプレビューURLでしか使えません。パスキー以外のログイン手段がないユーザーは最後のパスキーを削除できません。
-- **パスワード**: PBKDF2-SHA256（10万回, Workers の上限）。旧版の bcrypt ハッシュも検証でき、ログイン時に再ハッシュ。
+- **パスキー（唯一のログイン手段）**: メールアドレス・パスワード・外部ID連携はありません。`@simplewebauthn/server` / `@simplewebauthn/browser` で WebAuthn を実装。新規登録画面の「パスキーで登録」でアカウントを作成し（ニックネームは任意。空なら登録後に `/setup-nickname` へ進む）（ゲストならそのまま昇格）、別の端末用のパスキーはマイページから追加できます（ゲスト不可）。新規登録の作成予定ユーザーはチャレンジの `pending_user` に保存し、verify 成功時にユーザーとパスキーを `db.batch` で同時に作成します。ログインはユーザー名なし（discoverable credential、`userVerification: required`）。チャレンジは `webauthn_challenges` に5分の期限付きで保存し、verify 時に削除して使い捨てにします（期限切れは cron で削除）。RP ID は `APP_URL`（空ならリクエストURL）のホスト名なので、ドメインを変えると既存のパスキーは使えなくなります。Worker Previews で登録したパスキーはそのプレビューURLでしか使えません。最後のパスキーは削除できません（ログインできなくなるため）。
 - **CSRF**: `hono/csrf` で Origin を検証。JSON API は `Content-Type: application/json` 必須のためクロスサイトからは送れません。
 - **未公開の見積もり値**: カード公開前はサーバーが他人の値を返しません（旧版はクライアント側で隠していただけ）。
 - **オープンリダイレクト対策**: `callbackUrl` は `safeRedirectPath` で同一オリジンの相対パスのみ許可。
@@ -70,8 +69,7 @@ test/                    # Vitest（Workers ランタイム上で実行）
 
 | テーブル | 内容 |
 | --- | --- |
-| `users` | ユーザー（`is_guest`、`email`、`password_hash`） |
-| `oauth_accounts` | Google アカウントとの連携 |
+| `users` | ユーザー（`nickname`、`is_guest`） |
 | `auth_sessions` | ログインセッション（トークンのハッシュ） |
 | `passkeys` | パスキー（credential ID、COSE公開鍵、署名カウンタ） |
 | `webauthn_challenges` | パスキーの登録・ログイン用チャレンジ（使い捨て、5分。新規登録時は作成予定ユーザーを `pending_user` に保持） |

@@ -49,7 +49,7 @@ export const Layout: FC<LayoutProps> = ({ title, user, flash, head, bodyClass, c
                 <a href="/mypage">マイページ</a>
                 <a href="/sessions">セッション</a>
                 {!user.isGuest && <a href="/projects">プロジェクト</a>}
-                <span class="user-chip" title={user.email ?? 'ゲストユーザー'}>
+                <span class="user-chip" title={user.isGuest ? 'ゲストユーザー' : user.nickname}>
                   <span class="avatar">{user.nickname.slice(0, 1)}</span>
                   <span class="user-name">{user.nickname}</span>
                   {user.isGuest && <span class="badge badge-muted">ゲスト</span>}

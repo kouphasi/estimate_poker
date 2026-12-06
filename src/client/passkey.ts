@@ -1,7 +1,6 @@
-// パスキー（WebAuthn）のログイン・登録。ログイン画面とマイページで読み込む
+// パスキー（WebAuthn）のログイン・登録。ログイン・新規登録画面とマイページで読み込む
 import {
   browserSupportsWebAuthn,
-  browserSupportsWebAuthnAutofill,
   startAuthentication,
   startRegistration,
   WebAuthnError,
@@ -46,33 +45,20 @@ function showError(scope: Element | null, message: string | null) {
 
 // ---------------------------------------------------------------- ログイン
 
-async function login(button: HTMLButtonElement | null, autofill: boolean): Promise<void> {
-  const scope = button?.closest('[data-passkey]') ?? null
-  const callbackUrl = button?.dataset.callbackUrl || new URLSearchParams(location.search).get('callbackUrl') || undefined
+async function login(button: HTMLButtonElement): Promise<void> {
+  const scope = button.closest('[data-passkey]')
+  const callbackUrl = button.dataset.callbackUrl || new URLSearchParams(location.search).get('callbackUrl') || undefined
   const { challengeId, options } = await postJson<{ challengeId: string; options: Parameters<typeof startAuthentication>[0]['optionsJSON'] }>(
     '/auth/passkey/login/options',
   )
-  // startAuthentication は進行中の別の呼び出し（オートフィル待ち）を中断してから始まる
-  const response = await startAuthentication({ optionsJSON: options, useBrowserAutofill: autofill })
-  if (button) button.disabled = true
+  const response = await startAuthentication({ optionsJSON: options })
+  button.disabled = true
   try {
     const { redirectTo } = await postJson<{ redirectTo: string }>('/auth/passkey/login/verify', { challengeId, response, callbackUrl })
     location.href = redirectTo
   } catch (err) {
     showError(scope, errorMessage(err, 'パスキーでログインできませんでした'))
-    if (button) button.disabled = false
-  }
-}
-
-/** フォームのオートフィル候補にパスキーを出す（conditional UI） */
-async function startAutofill(button: HTMLButtonElement | null) {
-  if (!document.querySelector('input[autocomplete~="webauthn"]')) return
-  if (!(await browserSupportsWebAuthnAutofill())) return
-  try {
-    await login(button, true)
-  } catch (err) {
-    // ボタン操作で中断された場合など。オートフィルの失敗は表示しない
-    if (!isCancelled(err)) console.warn('passkey autofill failed', err)
+    button.disabled = false
   }
 }
 
@@ -82,14 +68,11 @@ function setupLogin() {
     const scope = button.closest('[data-passkey]')
     showError(scope, null)
     try {
-      await login(button, false)
+      await login(button)
     } catch (err) {
       if (!isCancelled(err)) showError(scope, errorMessage(err, 'パスキーでログインできませんでした'))
-      // ボタンの操作で止めたオートフィルを再開
-      void startAutofill(button)
     }
   })
-  void startAutofill(button)
 }
 
 // ---------------------------------------------------------------- 登録
@@ -127,16 +110,14 @@ function setupSignup() {
   button.addEventListener('click', async () => {
     const scope = button.closest('[data-passkey]')
     const nickname = document.querySelector<HTMLInputElement>('#nickname')
-    const email = document.querySelector<HTMLInputElement>('#email')
-    // ニックネーム・メールアドレスは任意。入力されたメールアドレスの形式だけ確認する
-    if (email?.validity.typeMismatch && !email.reportValidity()) return
+    // ニックネームは任意（空なら登録後に設定画面へ進む）
     showError(scope, null)
     button.disabled = true
     try {
       const { challengeId, options } = await postJson<{
         challengeId: string
         options: Parameters<typeof startRegistration>[0]['optionsJSON']
-      }>('/auth/passkey/signup/options', { nickname: nickname?.value ?? '', email: email?.value ?? '' })
+      }>('/auth/passkey/signup/options', { nickname: nickname?.value ?? '' })
       const response = await startRegistration({ optionsJSON: options })
       const { redirectTo } = await postJson<{ redirectTo: string }>('/auth/passkey/signup/verify', {
         challengeId,

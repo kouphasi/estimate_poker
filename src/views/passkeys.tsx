@@ -1,7 +1,7 @@
 import type { FC } from 'hono/jsx'
 import type { Passkey } from '../db/schema'
 import { LIMITS } from '../lib/validation'
-import { formatDate } from './components'
+import { Alert, formatDate } from './components'
 
 /** パスキー用スクリプト。data-passkey の付いた要素は対応ブラウザでのみ表示される */
 export const PasskeyScript: FC = () => <script type="module" src="/static/passkey.js"></script>
@@ -18,26 +18,33 @@ const PasskeyIcon: FC = () => (
   </svg>
 )
 
+/** パスキー非対応ブラウザでのみ表示される案内 */
+export const PasskeyUnsupported: FC = () => (
+  <div data-passkey-unsupported hidden>
+    <Alert>このブラウザはパスキーに対応していません。パスキー対応のブラウザ・端末でアクセスしてください。</Alert>
+  </div>
+)
+
 /** ログイン画面の「パスキーでログイン」ボタン */
 export const PasskeyLoginButton: FC<{ callbackUrl?: string }> = ({ callbackUrl }) => (
   <div class="stack" data-passkey hidden>
     <PasskeyError />
-    <button type="button" class="btn btn-secondary btn-block" data-passkey-login data-callback-url={callbackUrl ?? ''}>
+    <button type="button" class="btn btn-primary btn-block" data-passkey-login data-callback-url={callbackUrl ?? ''}>
       <PasskeyIcon />
       パスキーでログイン
     </button>
   </div>
 )
 
-/** 新規登録画面の「パスキーで登録」ボタン。同じ画面のニックネーム・メールアドレス欄の値を使う */
+/** 新規登録画面の「パスキーで登録」ボタン。同じ画面のニックネーム欄の値を使う */
 export const PasskeySignupButton: FC<{ callbackUrl?: string }> = ({ callbackUrl }) => (
   <div class="stack" data-passkey hidden>
     <PasskeyError />
-    <button type="button" class="btn btn-secondary btn-block" data-passkey-signup data-callback-url={callbackUrl ?? ''}>
+    <button type="button" class="btn btn-primary btn-block" data-passkey-signup data-callback-url={callbackUrl ?? ''}>
       <PasskeyIcon />
-      パスキーで登録（パスワード不要）
+      パスキーで登録
     </button>
-    <p class="help">入力は不要です（ニックネーム・メールアドレスは入力すればそのまま使います）。指紋・顔認証・端末のPINでログインできるようになります。</p>
+    <p class="help">指紋・顔認証・端末のPINでログインできるようになります。</p>
   </div>
 )
 

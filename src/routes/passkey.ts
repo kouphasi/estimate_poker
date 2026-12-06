@@ -16,18 +16,17 @@ import {
   createChallenge,
   deletePasskey,
   findPasskeyById,
-  hasNonPasskeyLogin,
   insertPasskey,
   listPasskeys,
   parseTransports,
   recordPasskeyUse,
   type PendingUser,
 } from '../db/passkeys'
-import { findUserByEmail, findUserById, mergeGuestInto } from '../db/users'
+import { findUserById, mergeGuestInto } from '../db/users'
 import type { AppEnv } from '../env'
 import { base64urlDecode, base64urlEncode, newId } from '../lib/crypto'
 import { appOrigin } from '../lib/render'
-import { safeRedirectPath, validateEmail, validateNickname, validatePasskeyName } from '../lib/validation'
+import { safeRedirectPath, validateNickname, validatePasskeyName } from '../lib/validation'
 import { requireAccount, setFlash, signIn } from '../middleware/auth'
 
 export const passkeyRoutes = new Hono<AppEnv>()
@@ -70,7 +69,7 @@ passkeyRoutes.post('/auth/passkey/register/options', async (c) => {
     rpName: RP_NAME,
     rpID,
     userID: new TextEncoder().encode(user.id),
-    userName: user.email ?? user.nickname,
+    userName: user.nickname,
     userDisplayName: user.nickname,
     attestationType: 'none',
     excludeCredentials: existing.map((p) => ({ id: p.id, transports: parseTransports(p.transports) })),
@@ -123,7 +122,7 @@ passkeyRoutes.post('/auth/passkey/register/verify', async (c) => {
   return c.json({ ok: true })
 })
 
-// ---------------------------------------------------------------- 新規登録（パスキーだけでアカウントを作成）
+// ---------------------------------------------------------------- 新規登録（パスキーでアカウントを作成）
 
 const DEFAULT_PASSKEY_NAME = 'パスキー'
 
@@ -131,29 +130,22 @@ passkeyRoutes.post('/auth/passkey/signup/options', async (c) => {
   const current = c.get('user')
   if (current && !current.isGuest) return fail(c, '既にログインしています')
   const body = await readJson(c)
-  // ニックネーム・メールアドレスはどちらも任意。ニックネームが空なら登録後に設定画面へ進む
+  // ニックネームは任意。空なら登録後に設定画面へ進む
   let nickname = current?.nickname ?? ''
   if (isFilled(body.nickname)) {
     const v = validateNickname(body.nickname)
     if (!v.ok) return fail(c, v.error)
     nickname = v.value
   }
-  let email: string | null = null
-  if (isFilled(body.email)) {
-    const v = validateEmail(body.email)
-    if (!v.ok) return fail(c, v.error)
-    email = v.value
-  }
   const db = c.var.db
-  if (email && (await findUserByEmail(db, email))) return fail(c, 'このメールアドレスは既に登録されています')
 
   // ゲストはそのままアカウントに昇格させる（作成済みのセッションを引き継ぐ）
   const pendingUser: PendingUser = current
-    ? { id: current.id, email, nickname, guestId: current.id }
-    : { id: newId(), email, nickname }
+    ? { id: current.id, nickname, guestId: current.id }
+    : { id: newId(), nickname }
   const { rpID } = relyingParty(c)
   // userName はパスワードマネージャーでの表示名になる
-  const userName = email ?? (nickname || `${RP_NAME} ユーザー`)
+  const userName = nickname || `${RP_NAME} ユーザー`
   const options = await generateRegistrationOptions({
     rpName: RP_NAME,
     rpID,
@@ -197,7 +189,6 @@ passkeyRoutes.post('/auth/passkey/signup/verify', async (c) => {
 
   const { credential, credentialBackedUp } = verification.registrationInfo
   if (await findPasskeyById(db, credential.id)) return fail(c, 'このパスキーは既に登録されています')
-  if (pending.email && (await findUserByEmail(db, pending.email))) return fail(c, 'このメールアドレスは既に登録されています')
   try {
     await createAccountWithPasskey(db, pending, {
       id: credential.id,
@@ -208,7 +199,7 @@ passkeyRoutes.post('/auth/passkey/signup/verify', async (c) => {
       backedUp: credentialBackedUp,
     })
   } catch (err) {
-    // 同時登録でメールアドレスの一意制約に当たった場合など
+    // ゲストが同時に別タブで登録した場合など
     console.warn('passkey signup failed', err)
     return fail(c, 'アカウントを作成できませんでした。もう一度お試しください')
   }
@@ -283,8 +274,8 @@ passkeyRoutes.post('/mypage/passkeys/:id/delete', requireAccount, async (c) => {
   const id = c.req.param('id')
   const passkeys = await listPasskeys(db, userId)
   if (!passkeys.some((p) => p.id === id)) return c.notFound()
-  // パスキーしかログイン手段がないユーザーが最後の1つを消すとログインできなくなる
-  if (passkeys.length === 1 && !(await hasNonPasskeyLogin(db, userId))) {
+  // パスキーが唯一のログイン手段なので、最後の1つを消すとログインできなくなる
+  if (passkeys.length === 1) {
     setFlash(c, 'error', '最後のログイン手段のため削除できません')
     return c.redirect('/mypage')
   }

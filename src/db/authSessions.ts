@@ -16,7 +16,7 @@ export async function createAuthSession(db: Db, userId: string): Promise<string>
 
 export async function findUserBySessionToken(db: Db, token: string): Promise<CurrentUser | null> {
   const [row] = await db
-    .select({ id: users.id, nickname: users.nickname, email: users.email, isGuest: users.isGuest })
+    .select({ id: users.id, nickname: users.nickname, isGuest: users.isGuest })
     .from(authSessions)
     .innerJoin(users, eq(users.id, authSessions.userId))
     .where(and(eq(authSessions.id, await sha256Hex(token)), gt(authSessions.expiresAt, Date.now())))

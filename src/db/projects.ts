@@ -27,7 +27,6 @@ export type Member = {
   id: string
   userId: string
   nickname: string
-  email: string | null
   role: Role
   joinedAt: number
 }
@@ -36,7 +35,6 @@ export type PendingJoinRequest = {
   id: string
   userId: string
   nickname: string
-  email: string | null
   createdAt: number
 }
 
@@ -105,7 +103,6 @@ export async function listMembers(db: Db, projectId: string): Promise<Member[]> 
       id: projectMembers.id,
       userId: projectMembers.userId,
       nickname: users.nickname,
-      email: users.email,
       role: projectMembers.role,
       joinedAt: projectMembers.joinedAt,
     })
@@ -179,7 +176,6 @@ export async function listPendingJoinRequests(db: Db, projectId: string): Promis
       id: joinRequests.id,
       userId: joinRequests.userId,
       nickname: users.nickname,
-      email: users.email,
       createdAt: joinRequests.createdAt,
     })
     .from(joinRequests)

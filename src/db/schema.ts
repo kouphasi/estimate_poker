@@ -5,28 +5,11 @@ import { check, index, integer, real, sqliteTable, text, unique } from 'drizzle-
 
 export const users = sqliteTable('users', {
   id: text('id').primaryKey(),
-  email: text('email').unique(),
-  passwordHash: text('password_hash'),
   nickname: text('nickname').notNull(),
   isGuest: integer('is_guest', { mode: 'boolean' }).notNull().default(true),
   createdAt: integer('created_at').notNull(),
   updatedAt: integer('updated_at').notNull(),
 })
-
-/** 外部ID連携 (Google OAuth) */
-export const oauthAccounts = sqliteTable(
-  'oauth_accounts',
-  {
-    id: text('id').primaryKey(),
-    userId: text('user_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
-    provider: text('provider').notNull(),
-    providerAccountId: text('provider_account_id').notNull(),
-    createdAt: integer('created_at').notNull(),
-  },
-  (t) => [unique().on(t.provider, t.providerAccountId), index('idx_oauth_accounts_user').on(t.userId)],
-)
 
 /** ログインセッション。id は Cookie に入れるトークンの SHA-256 */
 export const authSessions = sqliteTable(
