@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
 import type { FC } from 'hono/jsx'
+import { listPasskeys } from '../db/passkeys'
 import { listProjectsForUser, type ProjectSummary } from '../db/projects'
 import { listJoinedSessions, listOwnedSessions } from '../db/sessions'
 import { updateNickname } from '../db/users'
@@ -9,6 +10,7 @@ import { render } from '../lib/render'
 import { LIMITS, safeRedirectPath, validateNickname } from '../lib/validation'
 import { requireUser, setFlash } from '../middleware/auth'
 import { CallbackField, EmptyState, PageHead, SessionList } from '../views/components'
+import { PasskeyScript, PasskeySection } from '../views/passkeys'
 
 export const homeRoutes = new Hono<AppEnv>()
 
@@ -103,15 +105,16 @@ export const ProjectGrid: FC<{ projects: ProjectSummary[] }> = ({ projects }) =>
 homeRoutes.get('/mypage', requireUser, async (c) => {
   const user = c.get('user')!
   const db = c.var.db
-  const [owned, joined, projects] = await Promise.all([
+  const [owned, joined, projects, passkeys] = await Promise.all([
     listOwnedSessions(db, user.id, 6),
     listJoinedSessions(db, user.id, 6),
     user.isGuest ? Promise.resolve([] as ProjectSummary[]) : listProjectsForUser(db, user.id, 6),
+    user.isGuest ? Promise.resolve(null) : listPasskeys(db, user.id),
   ])
 
   return render(
     c,
-    { title: 'マイページ' },
+    { title: 'マイページ', head: passkeys ? <PasskeyScript /> : undefined },
     <div class="container stack-lg">
       <PageHead
         title={`こんにちは、${user.nickname}さん`}
@@ -203,6 +206,8 @@ homeRoutes.get('/mypage', requireUser, async (c) => {
           </button>
         </form>
       </section>
+
+      {passkeys && <PasskeySection passkeys={passkeys} />}
     </div>,
   )
 })

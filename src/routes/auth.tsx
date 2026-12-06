@@ -18,6 +18,7 @@ import { appOrigin, render } from '../lib/render'
 import { LIMITS, safeRedirectPath, validateEmail, validateNickname, validatePassword } from '../lib/validation'
 import { requireAccount, setFlash, signIn, signOut } from '../middleware/auth'
 import { Alert, CallbackField, Field } from '../views/components'
+import { PasskeyLoginButton, PasskeyScript } from '../views/passkeys'
 
 export const authRoutes = new Hono<AppEnv>()
 
@@ -58,7 +59,7 @@ const LoginPage: FC<{ error?: string; email?: string; callbackUrl?: string; goog
       <form method="post" action="/login" class="stack">
         <CallbackField value={p.callbackUrl} />
         <Field label="メールアドレス" htmlFor="email">
-          <input id="email" name="email" type="email" class="input" required autocomplete="email" value={p.email ?? ''} />
+          <input id="email" name="email" type="email" class="input" required autocomplete="email webauthn" value={p.email ?? ''} />
         </Field>
         <Field label="パスワード" htmlFor="password">
           <input id="password" name="password" type="password" class="input" required autocomplete="current-password" />
@@ -67,12 +68,9 @@ const LoginPage: FC<{ error?: string; email?: string; callbackUrl?: string; goog
           ログイン
         </button>
       </form>
-      {p.google && (
-        <>
-          <Divider />
-          <GoogleButton callbackUrl={p.callbackUrl} />
-        </>
-      )}
+      <Divider />
+      <PasskeyLoginButton callbackUrl={p.callbackUrl} />
+      {p.google && <GoogleButton callbackUrl={p.callbackUrl} />}
       <p class="auth-foot">
         アカウントをお持ちでない方は{' '}
         <a href={`/register${p.callbackUrl ? `?callbackUrl=${encodeURIComponent(p.callbackUrl)}` : ''}`}>新規登録</a>
@@ -87,7 +85,7 @@ authRoutes.get('/login', (c) => {
   if (user && !user.isGuest) return c.redirect(safeRedirectPath(callbackUrl))
   return render(
     c,
-    { title: 'ログイン' },
+    { title: 'ログイン', head: <PasskeyScript /> },
     <LoginPage callbackUrl={callbackUrl} google={googleEnabled(c.env)} isGuest={Boolean(user?.isGuest)} />,
   )
 })
@@ -102,7 +100,7 @@ authRoutes.post('/login', async (c) => {
   const fail = (error: string) =>
     render(
       c,
-      { title: 'ログイン', status: 401 },
+      { title: 'ログイン', status: 401, head: <PasskeyScript /> },
       <LoginPage error={error} email={email} callbackUrl={callbackUrl} google={googleEnabled(c.env)} isGuest={Boolean(current?.isGuest)} />,
     )
 

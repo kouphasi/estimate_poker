@@ -42,6 +42,44 @@ export const authSessions = sqliteTable(
   (t) => [index('idx_auth_sessions_user').on(t.userId)],
 )
 
+/** パスキー（WebAuthn 認証器）。id は credential ID（base64url） */
+export const passkeys = sqliteTable(
+  'passkeys',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** COSE 公開鍵（base64url） */
+    publicKey: text('public_key').notNull(),
+    counter: integer('counter').notNull().default(0),
+    /** AuthenticatorTransport[] の JSON */
+    transports: text('transports'),
+    name: text('name').notNull(),
+    backedUp: integer('backed_up', { mode: 'boolean' }).notNull().default(false),
+    createdAt: integer('created_at').notNull(),
+    lastUsedAt: integer('last_used_at'),
+  },
+  (t) => [index('idx_passkeys_user').on(t.userId)],
+)
+
+/** WebAuthn のチャレンジ（使い捨て・短命）。id は Cookie に入れる */
+export const webauthnChallenges = sqliteTable(
+  'webauthn_challenges',
+  {
+    id: text('id').primaryKey(),
+    challenge: text('challenge').notNull(),
+    type: text('type', { enum: ['registration', 'authentication'] }).notNull(),
+    /** 登録時のみ。チャレンジを発行したユーザー */
+    userId: text('user_id').references(() => users.id, { onDelete: 'cascade' }),
+    expiresAt: integer('expires_at').notNull(),
+  },
+  (t) => [
+    index('idx_webauthn_challenges_expires').on(t.expiresAt),
+    check('webauthn_challenges_type_check', sql`${t.type} IN ('registration', 'authentication')`),
+  ],
+)
+
 export const projects = sqliteTable(
   'projects',
   {
@@ -160,5 +198,6 @@ export const estimates = sqliteTable(
 )
 
 export type User = typeof users.$inferSelect
+export type Passkey = typeof passkeys.$inferSelect
 export type Project = typeof projects.$inferSelect
 export type EstimationSession = typeof estimationSessions.$inferSelect

@@ -52,6 +52,15 @@ export class Client {
     })
   }
 
+  /** JSON POST（/api 以外のエンドポイント用） */
+  json(path: string, body: unknown = {}) {
+    return this.request(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: ORIGIN },
+      body: JSON.stringify(body),
+    })
+  }
+
   async html(path: string): Promise<string> {
     return (await this.get(path)).text()
   }

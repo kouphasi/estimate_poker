@@ -5,7 +5,7 @@
 - カード（1h〜3d・自由入力）を選んで一斉に公開、平均・中央値・最小・最大・分布を自動集計
 - URLを共有するだけで参加（ゲストはニックネームのみ）
 - オーナーによる公開/非公開、工数確定、再投票、参加者の除外、全員に同期する共有タイマー
-- メール/パスワード・Googleログイン、ゲストからアカウントへのデータ引き継ぎ
+- メール/パスワード・パスキー・Googleログイン、ゲストからアカウントへのデータ引き継ぎ
 - プロジェクトでセッションを整理、招待URL → 参加申請 → 承認でメンバー共有
 - ダークモード / モバイル対応
 
@@ -17,7 +17,7 @@
 | フレームワーク | [Hono](https://hono.dev/) |
 | 画面 | `hono/jsx` によるサーバーサイドレンダリング + 見積もりルームのみ `hono/jsx/dom`（React互換のhooks）のクライアントアイランド |
 | DB | Cloudflare D1（SQLite）+ [Drizzle ORM](https://orm.drizzle.team/)（スキーマ定義・クエリ・マイグレーション生成） |
-| 認証 | 自前のCookieセッション（D1保存）、PBKDF2パスワードハッシュ、Google OAuth 2.0 |
+| 認証 | 自前のCookieセッション（D1保存）、PBKDF2パスワードハッシュ、パスキー（WebAuthn / SimpleWebAuthn）、Google OAuth 2.0 |
 | ビルド | wrangler（サーバー）/ esbuild（ブラウザ用JS） |
 | テスト | Vitest + `@cloudflare/vitest-plugin`（Workersランタイム上でD1を使った結合テスト） |
 
@@ -62,7 +62,7 @@ GitHub 連携（Workers Builds）で `main` への push 時に自動デプロイ
 | --- | --- | --- | --- |
 | `DB` | D1 バインディング | `wrangler.jsonc` の `d1_databases` | 本番DB（`estimate-poker`） |
 | `DB`（プレビュー） | D1 バインディング | `wrangler.jsonc` の `previews.d1_databases` と `env.preview` | PRプレビュー専用DB（`estimate-poker-preview`）。マイグレーション用に `env.preview` にも同じDBを定義 |
-| `APP_URL` | 変数 | `wrangler.jsonc` の `vars` | 公開URL（招待URL・GoogleログインのリダイレクトURIに使用）。空ならリクエストURLから推測 |
+| `APP_URL` | 変数 | `wrangler.jsonc` の `vars` | 公開URL（招待URL・GoogleログインのリダイレクトURI・パスキーのRP IDに使用）。空ならリクエストURLから推測 |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | シークレット | `wrangler secret put` またはダッシュボード | 任意。両方そろうとGoogleログインが有効 |
 
 `wrangler.jsonc` の `vars` はデプロイのたびにダッシュボードの値を上書きするので、変数は `wrangler.jsonc` 側で管理してください。シークレットはデプロイで消えません。
