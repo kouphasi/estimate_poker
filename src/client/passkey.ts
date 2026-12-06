@@ -119,12 +119,45 @@ function setupRegister() {
   })
 }
 
+// ---------------------------------------------------------------- 新規登録（パスキーだけでアカウント作成）
+
+function setupSignup() {
+  const button = document.querySelector<HTMLButtonElement>('[data-passkey-signup]')
+  if (!button) return
+  button.addEventListener('click', async () => {
+    const scope = button.closest('[data-passkey]')
+    const nickname = document.querySelector<HTMLInputElement>('#nickname')
+    const email = document.querySelector<HTMLInputElement>('#email')
+    // パスワード欄は不要なので、フォーム全体ではなく2つの欄だけ検証する
+    if (!nickname?.reportValidity() || !email?.reportValidity()) return
+    showError(scope, null)
+    button.disabled = true
+    try {
+      const { challengeId, options } = await postJson<{
+        challengeId: string
+        options: Parameters<typeof startRegistration>[0]['optionsJSON']
+      }>('/auth/passkey/signup/options', { nickname: nickname.value, email: email.value })
+      const response = await startRegistration({ optionsJSON: options })
+      const { redirectTo } = await postJson<{ redirectTo: string }>('/auth/passkey/signup/verify', {
+        challengeId,
+        response,
+        callbackUrl: button.dataset.callbackUrl || undefined,
+      })
+      location.href = redirectTo
+    } catch (err) {
+      if (!isCancelled(err)) showError(scope, errorMessage(err, 'パスキーで登録できませんでした'))
+      button.disabled = false
+    }
+  })
+}
+
 // ---------------------------------------------------------------- 初期化
 
 if (browserSupportsWebAuthn()) {
   document.querySelectorAll<HTMLElement>('[data-passkey]').forEach((el) => (el.hidden = false))
   setupLogin()
   setupRegister()
+  setupSignup()
 } else {
   document.querySelectorAll<HTMLElement>('[data-passkey-unsupported]').forEach((el) => (el.hidden = false))
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { account, Client, guest, ORIGIN } from './helpers'
+import { account, Client, createSession, guest, ORIGIN, uniqueEmail } from './helpers'
 import { SoftAuthenticator } from './webauthn'
 
 type OptionsRes = { challengeId: string; options: { challenge: string; rp?: { id?: string }; rpId?: string; user?: { id: string } } }
@@ -16,6 +16,15 @@ async function loginOptions(client: Client): Promise<OptionsRes> {
   const res = await client.json('/auth/passkey/login/options')
   expect(res.status).toBe(200)
   return (await res.json()) as OptionsRes
+}
+
+async function signupWithPasskey(client: Client, nickname: string, email = uniqueEmail(), callbackUrl?: string) {
+  const authenticator = await SoftAuthenticator.create()
+  const optionsRes = await client.json('/auth/passkey/signup/options', { nickname, email })
+  expect(optionsRes.status).toBe(200)
+  const { challengeId, options } = (await optionsRes.json()) as OptionsRes
+  const res = await client.json('/auth/passkey/signup/verify', { challengeId, callbackUrl, response: await authenticator.register(options, ORIGIN) })
+  return { authenticator, email, res }
 }
 
 describe('パスキー', () => {
@@ -127,5 +136,107 @@ describe('パスキー', () => {
     expect(html).toContain('data-callback-url="/projects"')
     expect(html).toContain('autocomplete="email webauthn"')
     expect(html).toContain('/static/passkey.js')
+  })
+
+  it('新規登録画面にパスキー登録ボタンを表示する', async () => {
+    const html = await new Client().html('/register')
+    expect(html).toContain('data-passkey-signup')
+    expect(html).toContain('/static/passkey.js')
+  })
+})
+
+describe('パスキーでの新規登録', () => {
+  it('パスキーだけでアカウントを作成 → ログアウト → パスキーでログイン', async () => {
+    const client = new Client()
+    const { authenticator, email, res } = await signupWithPasskey(client, 'パスキー花子', undefined, '/projects')
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ redirectTo: '/projects' })
+    const mypage = await client.html('/mypage')
+    expect(mypage).toContain('パスキー花子')
+    expect(mypage).toContain('パスキーを追加')
+    expect((await client.get('/projects')).status).toBe(200)
+
+    await client.post('/logout')
+    // パスワードは設定されていない
+    expect((await client.post('/login', { email, password: 'password123' })).status).toBe(401)
+    const { challengeId, options } = await loginOptions(client)
+    const login = await client.json('/auth/passkey/login/verify', { challengeId, response: await authenticator.authenticate(options, ORIGIN) })
+    expect(login.status).toBe(200)
+
+    // 唯一のログイン手段なので削除できない
+    await client.post(`/mypage/passkeys/${authenticator.id}/delete`)
+    expect(await client.html('/mypage')).toContain('パスキー</span>')
+  })
+
+  it('入力チェック・メールアドレスの重複・ログイン中は登録できない', async () => {
+    const client = new Client()
+    expect((await client.json('/auth/passkey/signup/options', { nickname: '', email: uniqueEmail() })).status).toBe(400)
+    expect((await client.json('/auth/passkey/signup/options', { nickname: 'a', email: 'invalid' })).status).toBe(400)
+
+    const { client: acc, email } = await account('既存')
+    const dup = await client.json('/auth/passkey/signup/options', { nickname: 'b', email })
+    expect(dup.status).toBe(400)
+    expect(((await dup.json()) as { error: string }).error).toContain('既に登録されています')
+    expect((await acc.json('/auth/passkey/signup/options', { nickname: 'c', email: uniqueEmail() })).status).toBe(400)
+  })
+
+  it('同じメールアドレスで同時に登録しても1件だけ作られる', async () => {
+    const email = uniqueEmail()
+    const a = new Client()
+    const b = new Client()
+    const optA = (await (await a.json('/auth/passkey/signup/options', { nickname: 'a', email })).json()) as OptionsRes
+    const optB = (await (await b.json('/auth/passkey/signup/options', { nickname: 'b', email })).json()) as OptionsRes
+    const resA = await a.json('/auth/passkey/signup/verify', {
+      challengeId: optA.challengeId,
+      response: await (await SoftAuthenticator.create()).register(optA.options, ORIGIN),
+    })
+    const resB = await b.json('/auth/passkey/signup/verify', {
+      challengeId: optB.challengeId,
+      response: await (await SoftAuthenticator.create()).register(optB.options, ORIGIN),
+    })
+    expect(resA.status).toBe(200)
+    expect(resB.status).toBe(400)
+    expect(b.cookies.has('ep_session')).toBe(false)
+  })
+
+  it('ゲストがパスキーで登録するとゲストをそのまま昇格する', async () => {
+    const { client: host } = await account('ホスト')
+    const token = await createSession(host, { name: 'ゲスト昇格テスト' })
+    const g = await guest('ゲスト', token)
+    const { res } = await signupWithPasskey(g, 'ゲスト改め')
+    expect(res.status).toBe(200)
+    const html = await g.html('/mypage')
+    expect(html).toContain('ゲスト改め')
+    expect(html).toContain('ゲスト昇格テスト')
+    expect(html).not.toContain('ゲストとして利用中')
+  })
+
+  it('チャレンジの使い回し・取り違えはできない', async () => {
+    // ゲスト昇格用のチャレンジを別のブラウザで使う
+    const g = await guest('ゲスト')
+    const opt = (await (await g.json('/auth/passkey/signup/options', { nickname: 'x', email: uniqueEmail() })).json()) as OptionsRes
+    const other = new Client()
+    const stolen = await other.json('/auth/passkey/signup/verify', {
+      challengeId: opt.challengeId,
+      response: await (await SoftAuthenticator.create()).register(opt.options, ORIGIN),
+    })
+    expect(stolen.status).toBe(400)
+
+    // アカウントへの追加用チャレンジは新規登録に使えない
+    const { client: acc } = await account('acc')
+    const add = (await (await acc.json('/auth/passkey/register/options')).json()) as OptionsRes
+    const res = await new Client().json('/auth/passkey/signup/verify', {
+      challengeId: add.challengeId,
+      response: await (await SoftAuthenticator.create()).register(add.options, ORIGIN),
+    })
+    expect(res.status).toBe(400)
+
+    // 新規登録用チャレンジはアカウントへの追加に使えない
+    const signup = (await (await new Client().json('/auth/passkey/signup/options', { nickname: 'y', email: uniqueEmail() })).json()) as OptionsRes
+    const res2 = await acc.json('/auth/passkey/register/verify', {
+      challengeId: signup.challengeId,
+      response: await (await SoftAuthenticator.create()).register(signup.options, ORIGIN),
+    })
+    expect(res2.status).toBe(400)
   })
 })

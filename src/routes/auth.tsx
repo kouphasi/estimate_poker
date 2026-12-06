@@ -17,7 +17,7 @@ import { appOrigin, render } from '../lib/render'
 import { LIMITS, safeRedirectPath, validateEmail, validateNickname, validatePassword } from '../lib/validation'
 import { requireAccount, setFlash, signIn, signOut } from '../middleware/auth'
 import { Alert, CallbackField, Field } from '../views/components'
-import { PasskeyLoginButton, PasskeyScript } from '../views/passkeys'
+import { PasskeyLoginButton, PasskeyScript, PasskeySignupButton } from '../views/passkeys'
 
 export const authRoutes = new Hono<AppEnv>()
 
@@ -147,15 +147,12 @@ const RegisterPage: FC<{
           <input id="passwordConfirm" name="passwordConfirm" type="password" class="input" required minlength={LIMITS.passwordMin} autocomplete="new-password" />
         </Field>
         <button type="submit" class="btn btn-primary btn-block">
-          登録する
+          パスワードで登録
         </button>
       </form>
-      {p.google && (
-        <>
-          <Divider />
-          <GoogleButton callbackUrl={p.callbackUrl} />
-        </>
-      )}
+      <Divider />
+      <PasskeySignupButton callbackUrl={p.callbackUrl} />
+      {p.google && <GoogleButton callbackUrl={p.callbackUrl} />}
       <p class="auth-foot">
         既にアカウントをお持ちの方は{' '}
         <a href={`/login${p.callbackUrl ? `?callbackUrl=${encodeURIComponent(p.callbackUrl)}` : ''}`}>ログイン</a>
@@ -170,7 +167,7 @@ authRoutes.get('/register', (c) => {
   if (user && !user.isGuest) return c.redirect(safeRedirectPath(callbackUrl))
   return render(
     c,
-    { title: '新規登録' },
+    { title: '新規登録', head: <PasskeyScript /> },
     <RegisterPage
       callbackUrl={callbackUrl}
       google={googleEnabled(c.env)}
@@ -191,7 +188,7 @@ authRoutes.post('/register', async (c) => {
   const fail = (error: string) =>
     render(
       c,
-      { title: '新規登録', status: 400 },
+      { title: '新規登録', status: 400, head: <PasskeyScript /> },
       <RegisterPage error={error} values={values} callbackUrl={callbackUrl} google={googleEnabled(c.env)} isGuest={Boolean(current?.isGuest)} />,
     )
 

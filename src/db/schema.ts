@@ -72,6 +72,8 @@ export const webauthnChallenges = sqliteTable(
     type: text('type', { enum: ['registration', 'authentication'] }).notNull(),
     /** 登録時のみ。チャレンジを発行したユーザー */
     userId: text('user_id').references(() => users.id, { onDelete: 'cascade' }),
+    /** パスキーでの新規登録時のみ。作成予定のユーザー（JSON: PendingUser） */
+    pendingUser: text('pending_user'),
     expiresAt: integer('expires_at').notNull(),
   },
   (t) => [

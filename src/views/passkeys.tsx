@@ -9,19 +9,35 @@ export const PasskeyScript: FC = () => <script type="module" src="/static/passke
 /** クライアントのエラー表示先 */
 export const PasskeyError: FC = () => <div class="alert alert-error" role="alert" data-passkey-error hidden></div>
 
+const PasskeyIcon: FC = () => (
+  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <circle cx="9" cy="8" r="4" />
+    <path d="M2 21v-1a6 6 0 0 1 9.5-4.9" />
+    <circle cx="18" cy="13" r="2.5" />
+    <path d="M18 15.5V21l1.5-1.5L18 18" />
+  </svg>
+)
+
 /** ログイン画面の「パスキーでログイン」ボタン */
 export const PasskeyLoginButton: FC<{ callbackUrl?: string }> = ({ callbackUrl }) => (
   <div class="stack" data-passkey hidden>
     <PasskeyError />
     <button type="button" class="btn btn-secondary btn-block" data-passkey-login data-callback-url={callbackUrl ?? ''}>
-      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <circle cx="9" cy="8" r="4" />
-        <path d="M2 21v-1a6 6 0 0 1 9.5-4.9" />
-        <circle cx="18" cy="13" r="2.5" />
-        <path d="M18 15.5V21l1.5-1.5L18 18" />
-      </svg>
+      <PasskeyIcon />
       パスキーでログイン
     </button>
+  </div>
+)
+
+/** 新規登録画面の「パスキーで登録」ボタン。同じ画面のニックネーム・メールアドレス欄の値を使う */
+export const PasskeySignupButton: FC<{ callbackUrl?: string }> = ({ callbackUrl }) => (
+  <div class="stack" data-passkey hidden>
+    <PasskeyError />
+    <button type="button" class="btn btn-secondary btn-block" data-passkey-signup data-callback-url={callbackUrl ?? ''}>
+      <PasskeyIcon />
+      パスキーで登録（パスワード不要）
+    </button>
+    <p class="help">ニックネームとメールアドレスを入力して押してください。指紋・顔認証・端末のPINでログインできるようになります。</p>
   </div>
 )
 

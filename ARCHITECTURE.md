@@ -58,7 +58,7 @@ test/                    # Vitest（Workers ランタイム上で実行）
 - **ゲスト → アカウント**: ゲストのまま登録するとユーザーをそのまま昇格。ゲストで既存アカウントにログイン（パスワード/Google）するとセッションのオーナー権と見積もりを統合します。
 - **セッション操作の権限**: セッション作成者、またはセッションが属するプロジェクトのオーナー（`canControlSession`）。旧版の localStorage の ownerToken は廃止。
 - **プロジェクト**: 閲覧・セッション作成はメンバー（OWNER/MEMBER）、編集・削除・招待・承認・メンバー削除はオーナーのみ。非メンバーには存在自体を隠して 404 を返します。
-- **パスキー**: `@simplewebauthn/server` / `@simplewebauthn/browser` で WebAuthn を実装。登録はログイン中のアカウント（ゲスト不可）のマイページから追加し、ログインはユーザー名なし（discoverable credential、`userVerification: required`）。ログイン画面ではボタンに加えてメール欄のオートフィル（conditional UI）からも選べます。チャレンジは `webauthn_challenges` に5分の期限付きで保存し、verify 時に削除して使い捨てにします（期限切れは cron で削除）。RP ID は `APP_URL`（空ならリクエストURL）のホスト名なので、ドメインを変えると既存のパスキーは使えなくなります。Worker Previews で登録したパスキーはそのプレビューURLでしか使えません。パスキー以外のログイン手段がないユーザーは最後のパスキーを削除できません。
+- **パスキー**: `@simplewebauthn/server` / `@simplewebauthn/browser` で WebAuthn を実装。新規登録画面でニックネームとメールアドレスだけ入力してパスキーのみのアカウントを作成できるほか（ゲストならそのまま昇格）、既存アカウントにはマイページから追加できます（ゲスト不可）。新規登録の作成予定ユーザーはチャレンジの `pending_user` に保存し、verify 成功時にユーザーとパスキーを `db.batch` で同時に作成します。ログインはユーザー名なし（discoverable credential、`userVerification: required`）。ログイン画面ではボタンに加えてメール欄のオートフィル（conditional UI）からも選べます。チャレンジは `webauthn_challenges` に5分の期限付きで保存し、verify 時に削除して使い捨てにします（期限切れは cron で削除）。RP ID は `APP_URL`（空ならリクエストURL）のホスト名なので、ドメインを変えると既存のパスキーは使えなくなります。Worker Previews で登録したパスキーはそのプレビューURLでしか使えません。パスキー以外のログイン手段がないユーザーは最後のパスキーを削除できません。
 - **パスワード**: PBKDF2-SHA256（10万回, Workers の上限）。旧版の bcrypt ハッシュも検証でき、ログイン時に再ハッシュ。
 - **CSRF**: `hono/csrf` で Origin を検証。JSON API は `Content-Type: application/json` 必須のためクロスサイトからは送れません。
 - **未公開の見積もり値**: カード公開前はサーバーが他人の値を返しません（旧版はクライアント側で隠していただけ）。
@@ -74,7 +74,7 @@ test/                    # Vitest（Workers ランタイム上で実行）
 | `oauth_accounts` | Google アカウントとの連携 |
 | `auth_sessions` | ログインセッション（トークンのハッシュ） |
 | `passkeys` | パスキー（credential ID、COSE公開鍵、署名カウンタ） |
-| `webauthn_challenges` | パスキーの登録・ログイン用チャレンジ（使い捨て、5分） |
+| `webauthn_challenges` | パスキーの登録・ログイン用チャレンジ（使い捨て、5分。新規登録時は作成予定ユーザーを `pending_user` に保持） |
 | `projects` / `project_members` | プロジェクトとメンバー（オーナーも `OWNER` として登録） |
 | `project_invites` / `join_requests` | 招待トークン（プロジェクトごとに1つ、再発行で旧URL無効）と参加申請 |
 | `estimation_sessions` | 見積もりセッション。共有タイマー（`timer_end_at`, `timer_duration`）も保持 |

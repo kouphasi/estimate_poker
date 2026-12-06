@@ -12,6 +12,7 @@ import type { Context } from 'hono'
 import { Hono } from 'hono'
 import {
   consumeChallenge,
+  createAccountWithPasskey,
   createChallenge,
   deletePasskey,
   findPasskeyById,
@@ -20,12 +21,13 @@ import {
   listPasskeys,
   parseTransports,
   recordPasskeyUse,
+  type PendingUser,
 } from '../db/passkeys'
-import { findUserById, mergeGuestInto } from '../db/users'
+import { findUserByEmail, findUserById, mergeGuestInto } from '../db/users'
 import type { AppEnv } from '../env'
-import { base64urlDecode, base64urlEncode } from '../lib/crypto'
+import { base64urlDecode, base64urlEncode, newId } from '../lib/crypto'
 import { appOrigin } from '../lib/render'
-import { safeRedirectPath, validatePasskeyName } from '../lib/validation'
+import { safeRedirectPath, validateEmail, validateNickname, validatePasskeyName } from '../lib/validation'
 import { requireAccount, setFlash, signIn } from '../middleware/auth'
 
 export const passkeyRoutes = new Hono<AppEnv>()
@@ -80,7 +82,7 @@ passkeyRoutes.post('/auth/passkey/register/verify', async (c) => {
   const user = c.get('user')
   if (!user || user.isGuest) return fail(c, 'パスキーを登録するにはアカウントでログインしてください', 401)
   const body = await readJson(c)
-  const name = validatePasskeyName(body.name, 'パスキー')
+  const name = validatePasskeyName(body.name, DEFAULT_PASSKEY_NAME)
   if (!name.ok) return fail(c, name.error)
   if (typeof body.challengeId !== 'string' || !isCredentialJson(body.response)) return fail(c, 'リクエストが不正です')
 
@@ -117,6 +119,89 @@ passkeyRoutes.post('/auth/passkey/register/verify', async (c) => {
   })
   setFlash(c, 'success', 'パスキーを登録しました')
   return c.json({ ok: true })
+})
+
+// ---------------------------------------------------------------- 新規登録（パスキーだけでアカウントを作成）
+
+const DEFAULT_PASSKEY_NAME = 'パスキー'
+
+passkeyRoutes.post('/auth/passkey/signup/options', async (c) => {
+  const current = c.get('user')
+  if (current && !current.isGuest) return fail(c, '既にログインしています')
+  const body = await readJson(c)
+  const nickname = validateNickname(body.nickname)
+  if (!nickname.ok) return fail(c, nickname.error)
+  const email = validateEmail(body.email)
+  if (!email.ok) return fail(c, email.error)
+  const db = c.var.db
+  if (await findUserByEmail(db, email.value)) return fail(c, 'このメールアドレスは既に登録されています')
+
+  // ゲストはそのままアカウントに昇格させる（作成済みのセッションを引き継ぐ）
+  const pendingUser: PendingUser = current
+    ? { id: current.id, email: email.value, nickname: nickname.value, guestId: current.id }
+    : { id: newId(), email: email.value, nickname: nickname.value }
+  const { rpID } = relyingParty(c)
+  const options = await generateRegistrationOptions({
+    rpName: RP_NAME,
+    rpID,
+    userID: new TextEncoder().encode(pendingUser.id),
+    userName: pendingUser.email,
+    userDisplayName: pendingUser.nickname,
+    attestationType: 'none',
+    authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
+  })
+  const challengeId = await createChallenge(db, { challenge: options.challenge, type: 'registration', pendingUser })
+  return c.json({ challengeId, options })
+})
+
+passkeyRoutes.post('/auth/passkey/signup/verify', async (c) => {
+  const body = await readJson(c)
+  if (typeof body.challengeId !== 'string' || !isCredentialJson(body.response)) return fail(c, 'リクエストが不正です')
+  const db = c.var.db
+  const saved = await consumeChallenge(db, body.challengeId, 'registration')
+  const pending = saved?.pendingUser
+  if (!saved || !pending) return fail(c, '有効期限が切れました。もう一度お試しください')
+  // ゲストの昇格は、チャレンジを発行したゲスト本人のみ
+  const current = c.get('user')
+  if (current && !current.isGuest) return fail(c, '既にログインしています')
+  if (pending.guestId && pending.guestId !== current?.id) return fail(c, '有効期限が切れました。もう一度お試しください')
+
+  const { rpID, origin } = relyingParty(c)
+  let verification: Awaited<ReturnType<typeof verifyRegistrationResponse>>
+  try {
+    verification = await verifyRegistrationResponse({
+      response: body.response as RegistrationResponseJSON,
+      expectedChallenge: saved.challenge,
+      expectedOrigin: origin,
+      expectedRPID: rpID,
+      requireUserVerification: true,
+    })
+  } catch (err) {
+    console.warn('passkey signup verification failed', err)
+    return fail(c, 'パスキーを確認できませんでした')
+  }
+  if (!verification.verified) return fail(c, 'パスキーを確認できませんでした')
+
+  const { credential, credentialBackedUp } = verification.registrationInfo
+  if (await findPasskeyById(db, credential.id)) return fail(c, 'このパスキーは既に登録されています')
+  if (await findUserByEmail(db, pending.email)) return fail(c, 'このメールアドレスは既に登録されています')
+  try {
+    await createAccountWithPasskey(db, pending, {
+      id: credential.id,
+      publicKey: base64urlEncode(credential.publicKey),
+      counter: credential.counter,
+      transports: credential.transports,
+      name: DEFAULT_PASSKEY_NAME,
+      backedUp: credentialBackedUp,
+    })
+  } catch (err) {
+    // 同時登録でメールアドレスの一意制約に当たった場合など
+    console.warn('passkey signup failed', err)
+    return fail(c, 'アカウントを作成できませんでした。もう一度お試しください')
+  }
+  await signIn(c, pending.id)
+  setFlash(c, 'success', 'アカウントを登録しました')
+  return c.json({ redirectTo: safeRedirectPath(body.callbackUrl) })
 })
 
 // ---------------------------------------------------------------- ログイン

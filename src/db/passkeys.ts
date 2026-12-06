@@ -15,15 +15,41 @@ export async function findPasskeyById(db: Db, id: string): Promise<Passkey | und
   return db.query.passkeys.findFirst({ where: eq(passkeys.id, id) })
 }
 
-export async function insertPasskey(
+export type NewPasskey = {
+  id: string
+  userId: string
+  publicKey: string
+  counter: number
+  transports: string[] | undefined
+  name: string
+  backedUp: boolean
+}
+
+function passkeyValues(input: NewPasskey) {
+  return { ...input, transports: input.transports?.length ? JSON.stringify(input.transports) : null, createdAt: Date.now() }
+}
+
+export async function insertPasskey(db: Db, input: NewPasskey): Promise<void> {
+  await db.insert(passkeys).values(passkeyValues(input))
+}
+
+/**
+ * パスキーだけでアカウントを作成する（パスワードなし）。
+ * guestId があればそのゲストをアカウントに昇格し、作成済みのセッションや見積もりを引き継ぐ。
+ */
+export async function createAccountWithPasskey(
   db: Db,
-  input: { id: string; userId: string; publicKey: string; counter: number; transports: string[] | undefined; name: string; backedUp: boolean },
+  user: PendingUser,
+  passkey: Omit<NewPasskey, 'userId'>,
 ): Promise<void> {
-  await db.insert(passkeys).values({
-    ...input,
-    transports: input.transports?.length ? JSON.stringify(input.transports) : null,
-    createdAt: Date.now(),
-  })
+  const now = Date.now()
+  const userWrite = user.guestId
+    ? db
+        .update(users)
+        .set({ email: user.email, nickname: user.nickname, isGuest: false, updatedAt: now })
+        .where(and(eq(users.id, user.guestId), eq(users.isGuest, true)))
+    : db.insert(users).values({ id: user.id, email: user.email, nickname: user.nickname, isGuest: false, createdAt: now, updatedAt: now })
+  await db.batch([userWrite, db.insert(passkeys).values(passkeyValues({ ...passkey, userId: user.id }))])
 }
 
 export async function recordPasskeyUse(db: Db, id: string, input: { counter: number; backedUp: boolean }): Promise<void> {
@@ -65,14 +91,21 @@ export function parseTransports(value: string | null): string[] | undefined {
 
 export type ChallengeType = 'registration' | 'authentication'
 
+/** パスキーでの新規登録で作成するユーザー。guestId があれば id === guestId */
+export type PendingUser = { id: string; email: string; nickname: string; guestId?: string }
+
 /** チャレンジを保存し、その ID を返す */
-export async function createChallenge(db: Db, input: { challenge: string; type: ChallengeType; userId?: string }): Promise<string> {
+export async function createChallenge(
+  db: Db,
+  input: { challenge: string; type: ChallengeType; userId?: string; pendingUser?: PendingUser },
+): Promise<string> {
   const id = newId()
   await db.insert(webauthnChallenges).values({
     id,
     challenge: input.challenge,
     type: input.type,
     userId: input.userId ?? null,
+    pendingUser: input.pendingUser ? JSON.stringify(input.pendingUser) : null,
     expiresAt: Date.now() + CHALLENGE_TTL_MS,
   })
   return id
@@ -83,12 +116,13 @@ export async function consumeChallenge(
   db: Db,
   id: string,
   type: ChallengeType,
-): Promise<{ challenge: string; userId: string | null } | undefined> {
+): Promise<{ challenge: string; userId: string | null; pendingUser: PendingUser | null } | undefined> {
   const [row] = await db
     .delete(webauthnChallenges)
     .where(and(eq(webauthnChallenges.id, id), eq(webauthnChallenges.type, type), gt(webauthnChallenges.expiresAt, Date.now())))
-    .returning({ challenge: webauthnChallenges.challenge, userId: webauthnChallenges.userId })
-  return row
+    .returning({ challenge: webauthnChallenges.challenge, userId: webauthnChallenges.userId, pendingUser: webauthnChallenges.pendingUser })
+  if (!row) return undefined
+  return { ...row, pendingUser: row.pendingUser ? (JSON.parse(row.pendingUser) as PendingUser) : null }
 }
 
 export async function deleteExpiredChallenges(db: Db): Promise<void> {
