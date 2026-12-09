@@ -15,7 +15,7 @@ Browser ──▶ Cloudflare Workers
 ```
 
 - ページはサーバーで HTML を生成し、更新系は通常の `<form method="post">` → リダイレクト（PRG）で処理します。JavaScript が無効でも主要機能は動きます。
-- インタラクティブな見積もりルーム（`/estimate/:shareToken`）だけは、`hono/jsx/dom` で書いたクライアントアイランド（`src/client/room.tsx`）が描画します。初期状態はサーバーが `<script type="application/json">` に埋め込み、以降は 2 秒間隔（タブ非表示時は 10 秒）のポーリングで同期します。
+- インタラクティブな見積もりルーム（`/estimate/:shareToken`）だけは、`hono/jsx/dom` で書いたクライアントアイランド（`src/client/room.tsx`）が描画します。状態は `hono/jsx/signal` のシグナルで持ち（`src/client/roomStore.ts`）、`.value` を読んだコンポーネントだけが再描画されます。タイマー表示のように頻繁に変わる値はシグナルを属性・子要素に直接渡し、該当のテキスト／属性だけを更新します。初期状態はサーバーが `<script type="application/json">` に埋め込み、以降は 2 秒間隔（タブ非表示時は 10 秒）のポーリングで同期します。
 
 ## ディレクトリ構成
 
@@ -42,6 +42,7 @@ src/
 ├── views/               # 共通レイアウトとUIコンポーネント（hono/jsx）
 └── client/              # ブラウザ用（esbuild で public/static/ にバンドル）
     ├── room.tsx         # 見積もりルーム（hono/jsx/dom）
+    ├── roomStore.ts     # 見積もりルームの状態（hono/jsx/signal）とAPI呼び出し・ポーリング
     ├── app.ts           # 確認ダイアログ・コピーなどの小さな拡張
     └── passkey.ts       # パスキーのログイン（ボタン/オートフィル）と登録
 migrations/              # drizzle-kit が生成する D1 マイグレーション（meta/ はスナップショット）

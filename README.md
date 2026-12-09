@@ -15,7 +15,7 @@
 | --- | --- |
 | ランタイム | Cloudflare Workers（静的ファイルは Workers Static Assets） |
 | フレームワーク | [Hono](https://hono.dev/) |
-| 画面 | `hono/jsx` によるサーバーサイドレンダリング + 見積もりルームのみ `hono/jsx/dom`（React互換のhooks）のクライアントアイランド |
+| 画面 | `hono/jsx` によるサーバーサイドレンダリング + 見積もりルームのみ `hono/jsx/dom` + `hono/jsx/signal`（シグナルによる状態管理）のクライアントアイランド |
 | DB | Cloudflare D1（SQLite）+ [Drizzle ORM](https://orm.drizzle.team/)（スキーマ定義・クエリ・マイグレーション生成） |
 | 認証 | 自前のCookieセッション（D1保存）、PBKDF2パスワードハッシュ、パスキー（WebAuthn / SimpleWebAuthn）、Google OAuth 2.0 |
 | ビルド | wrangler（サーバー）/ esbuild（ブラウザ用JS） |

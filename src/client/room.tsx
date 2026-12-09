@@ -1,6 +1,9 @@
 /** @jsxImportSource hono/jsx/dom */
-// 見積もりルームのクライアントアイランド。hono/jsx/dom（React互換のhooks）で描画する。
-import { render, useCallback, useEffect, useMemo, useRef, useState } from 'hono/jsx/dom'
+// 見積もりルームのクライアントアイランド。状態は hono/jsx/signal のシグナル（roomStore.ts）で管理する。
+// コンポーネントは .value を読んだシグナルが変わったときだけ再描画され、
+// シグナルを子要素・属性に直接渡した箇所（タイマー表示など）はそのテキスト／属性だけが更新される。
+import { render } from 'hono/jsx/dom'
+import { computed, signal } from 'hono/jsx/signal'
 import {
   CARD_OPTIONS,
   formatDays,
@@ -11,59 +14,9 @@ import {
   MAX_FINAL_ESTIMATE,
 } from '../lib/estimate'
 import type { RoomParticipant, RoomState } from '../shared/room'
+import { createRoomStore, type RoomStore } from './roomStore'
 
-type Toast = { id: number; type: 'success' | 'error' | 'info'; message: string }
-
-const POLL_VISIBLE_MS = 2000
-const POLL_HIDDEN_MS = 10000
-
-// ------------------------------------------------------------------ hooks
-
-function useToasts() {
-  const [toasts, setToasts] = useState<Toast[]>([])
-  const nextId = useRef(1)
-  const push = useCallback((type: Toast['type'], message: string) => {
-    const id = nextId.current++
-    setToasts((prev) => [...prev, { id, type, message }])
-    setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 3200)
-  }, [])
-  return { toasts, push }
-}
-
-/** サーバー時刻に合わせた現在時刻を返す（タイマーの端末間ズレ対策） */
-function useServerClock(offset: number, active: boolean) {
-  const [now, setNow] = useState(Date.now() + offset)
-  useEffect(() => {
-    setNow(Date.now() + offset)
-    if (!active) return
-    const id = setInterval(() => setNow(Date.now() + offset), 250)
-    return () => clearInterval(id)
-  }, [offset, active])
-  return now
-}
-
-function formatClock(totalSeconds: number): string {
-  const m = Math.floor(totalSeconds / 60)
-  const s = totalSeconds % 60
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
-}
-
-function beep() {
-  try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
-    const ctx = new AudioCtx()
-    const osc = ctx.createOscillator()
-    const gain = ctx.createGain()
-    osc.frequency.value = 880
-    gain.gain.setValueAtTime(0.15, ctx.currentTime)
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.6)
-    osc.connect(gain).connect(ctx.destination)
-    osc.start()
-    osc.stop(ctx.currentTime + 0.6)
-  } catch {
-    // 音が鳴らせない環境では何もしない
-  }
-}
+const inputValue = (e: Event) => (e.target as HTMLInputElement).value
 
 // ------------------------------------------------------------------ components
 
@@ -108,18 +61,16 @@ function Seat({
   )
 }
 
-function TimerBadge({ timer, now }: { timer: RoomState['timer']; now: number }) {
-  if (!timer) return null
-  const remaining = Math.max(0, Math.ceil((timer.endAt - now) / 1000))
-  const ratio = Math.min(1, remaining / timer.duration)
-  const expired = remaining === 0
+/** 残り時間は毎秒4回変わるので、シグナルを属性・子要素に直接渡してその部分だけ更新する */
+function TimerBadge({ store }: { store: RoomStore }) {
+  if (!store.timerActive.value) return null
   return (
-    <div class={`timer ${expired ? 'is-expired' : ratio < 0.2 ? 'is-urgent' : ''}`} role="timer">
+    <div class={store.timerClass} role="timer">
       <svg viewBox="0 0 36 36" class="timer-ring" aria-hidden="true">
         <circle cx="18" cy="18" r="15.5" class="timer-track" />
-        <circle cx="18" cy="18" r="15.5" class="timer-progress" style={`stroke-dashoffset:${(1 - ratio) * 97.4}`} />
+        <circle cx="18" cy="18" r="15.5" class="timer-progress" style={store.timerStyle} />
       </svg>
-      <span class="timer-text">{expired ? '時間切れ' : formatClock(remaining)}</span>
+      <span class="timer-text">{store.timerText}</span>
     </div>
   )
 }
@@ -178,18 +129,12 @@ function Results({ room }: { room: RoomState }) {
   )
 }
 
-function Controls({
-  room,
-  run,
-  push,
-}: {
-  room: RoomState
-  run: (path: string, body?: unknown, method?: string) => Promise<boolean>
-  push: (type: Toast['type'], message: string) => void
-}) {
-  const [minutes, setMinutes] = useState('3')
-  const [seconds, setSeconds] = useState('0')
-  const [finalInput, setFinalInput] = useState('')
+function Controls({ room, store }: { room: RoomState; store: RoomStore }) {
+  // フォーム入力はコンポーネントローカルのシグナル。value に直接渡すので入力中は再描画されない
+  const minutes = signal('3')
+  const seconds = signal('0')
+  const finalInput = signal('')
+  const { run, push } = store
   const finalized = room.session.status === 'FINALIZED'
   const timerRunning = room.timer !== null
 
@@ -206,13 +151,13 @@ function Controls({
 
   const finalize = async (e: Event) => {
     e.preventDefault()
-    const value = Number(finalInput)
+    const value = Number(finalInput.value)
     if (!isValidFinalEstimate(value)) {
       push('error', `確定工数は0より大きく${MAX_FINAL_ESTIMATE}日以下で入力してください`)
       return
     }
     if (await run('finalize', { finalEstimate: value })) {
-      setFinalInput('')
+      finalInput.value = ''
       push('success', '工数を確定しました')
     }
   }
@@ -228,7 +173,7 @@ function Controls({
         <button
           type="button"
           class={`btn btn-block ${room.session.isRevealed ? 'btn-secondary' : 'btn-primary'}`}
-          onClick={() => run('reveal', { isRevealed: !room.session.isRevealed })}
+          onClick={store.toggleReveal}
         >
           {room.session.isRevealed ? 'カードを伏せる' : 'カードを公開する'}
         </button>
@@ -251,7 +196,7 @@ function Controls({
             max="60"
             value={minutes}
             aria-label="分"
-            onInput={(e: Event) => setMinutes((e.target as HTMLInputElement).value)}
+            onInput={(e: Event) => (minutes.value = inputValue(e))}
           />
           <span class="muted">分</span>
           <input
@@ -261,12 +206,16 @@ function Controls({
             max="59"
             value={seconds}
             aria-label="秒"
-            onInput={(e: Event) => setSeconds((e.target as HTMLInputElement).value)}
+            onInput={(e: Event) => (seconds.value = inputValue(e))}
           />
           <span class="muted">秒</span>
         </div>
         <div class="button-row">
-          <button type="button" class="btn btn-secondary btn-sm" onClick={() => startTimer(Number(minutes) * 60 + Number(seconds))}>
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            onClick={() => startTimer(Number(minutes.value) * 60 + Number(seconds.value))}
+          >
             {timerRunning ? 'リスタート' : '開始'}
           </button>
           <button type="button" class="btn btn-ghost btn-sm" disabled={!timerRunning} onClick={() => run('timer', { seconds: null })}>
@@ -280,10 +229,10 @@ function Controls({
           <h3>工数を確定</h3>
           {room.stats && (
             <div class="preset-row">
-              <button type="button" class="chip" onClick={() => setFinalInput(String(Math.round(room.stats!.median * 100) / 100))}>
+              <button type="button" class="chip" onClick={() => (finalInput.value = String(Math.round(room.stats!.median * 100) / 100))}>
                 中央値 {formatDays(room.stats.median)}
               </button>
-              <button type="button" class="chip" onClick={() => setFinalInput(String(Math.round(room.stats!.average * 100) / 100))}>
+              <button type="button" class="chip" onClick={() => (finalInput.value = String(Math.round(room.stats!.average * 100) / 100))}>
                 平均 {formatDays(room.stats.average)}
               </button>
             </div>
@@ -298,7 +247,7 @@ function Controls({
               placeholder="日数"
               value={finalInput}
               aria-label="確定工数（日）"
-              onInput={(e: Event) => setFinalInput((e.target as HTMLInputElement).value)}
+              onInput={(e: Event) => (finalInput.value = inputValue(e))}
             />
             <button type="submit" class="btn btn-success">
               確定
@@ -322,17 +271,19 @@ function Controls({
 }
 
 function Hand({ room, onSelect }: { room: RoomState; onSelect: (value: number) => void }) {
-  const [custom, setCustom] = useState('')
+  const custom = signal('')
   const disabled = room.session.status === 'FINALIZED'
+  // computed は再描画のたびに最新の fn で評価し直されるので、props の disabled にも追従する
+  const submitDisabled = computed(() => disabled || !isValidEstimate(Number(custom.value)))
   const myValue = room.me.value
   const isCustom = myValue > 0 && !CARD_OPTIONS.some((c) => c.value === myValue)
 
   const submitCustom = (e: Event) => {
     e.preventDefault()
-    const value = Number(custom)
+    const value = Number(custom.value)
     if (!isValidEstimate(value)) return
     onSelect(value)
-    setCustom('')
+    custom.value = ''
   }
 
   return (
@@ -374,9 +325,9 @@ function Hand({ room, onSelect }: { room: RoomState; onSelect: (value: number) =
             value={custom}
             disabled={disabled}
             aria-label="自由入力（日数）"
-            onInput={(e: Event) => setCustom((e.target as HTMLInputElement).value)}
+            onInput={(e: Event) => (custom.value = inputValue(e))}
           />
-          <button type="submit" class="btn btn-sm btn-primary" disabled={disabled || !isValidEstimate(Number(custom))}>
+          <button type="submit" class="btn btn-sm btn-primary" disabled={submitDisabled}>
             出す
           </button>
         </form>
@@ -385,141 +336,20 @@ function Hand({ room, onSelect }: { room: RoomState; onSelect: (value: number) =
   )
 }
 
-function App({ initial, shareUrl }: { initial: RoomState; shareUrl: string }) {
-  const [room, setRoom] = useState<RoomState>(initial)
-  const [offset, setOffset] = useState(initial.serverNow - Date.now())
-  const [lost, setLost] = useState(false)
-  const { toasts, push } = useToasts()
-  const token = initial.session.shareToken
-  const inflight = useRef(0)
-
-  const apply = useCallback((next: RoomState) => {
-    setRoom(next)
-    setOffset(next.serverNow - Date.now())
-  }, [])
-
-  const refresh = useCallback(async () => {
-    // 操作中はポーリング結果で画面が巻き戻らないようにスキップ
-    if (inflight.current > 0) return
-    try {
-      const res = await fetch(`/api/sessions/${token}/state`, { headers: { Accept: 'application/json' } })
-      if (res.status === 404) {
-        setLost(true)
-        return
-      }
-      if (res.status === 401) {
-        location.reload()
-        return
-      }
-      if (res.ok && inflight.current === 0) apply(await res.json())
-    } catch {
-      // 一時的なネットワークエラーは次のポーリングで回復
-    }
-  }, [token, apply])
-
-  // ポーリング（タブが非表示の間は間隔を延ばす）
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>
-    let stopped = false
-    const loop = async () => {
-      await refresh()
-      if (stopped) return
-      timer = setTimeout(loop, document.hidden ? POLL_HIDDEN_MS : POLL_VISIBLE_MS)
-    }
-    timer = setTimeout(loop, POLL_VISIBLE_MS)
-    const onVisible = () => {
-      if (!document.hidden) {
-        clearTimeout(timer)
-        loop()
-      }
-    }
-    document.addEventListener('visibilitychange', onVisible)
-    return () => {
-      stopped = true
-      clearTimeout(timer)
-      document.removeEventListener('visibilitychange', onVisible)
-    }
-  }, [refresh])
-
-  const run = useCallback(
-    async (path: string, body?: unknown, method = 'POST'): Promise<boolean> => {
-      inflight.current++
-      try {
-        const res = await fetch(`/api/sessions/${token}/${path}`, {
-          method,
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: body === undefined ? undefined : JSON.stringify(body),
-        })
-        const data: unknown = await res.json().catch(() => null)
-        if (!res.ok) {
-          push('error', (data as { error?: string } | null)?.error || '操作に失敗しました')
-          return false
-        }
-        apply(data as RoomState)
-        return true
-      } catch {
-        push('error', '通信に失敗しました')
-        return false
-      } finally {
-        inflight.current--
-      }
-    },
-    [token, apply, push],
+function Toasts({ store }: { store: RoomStore }) {
+  return (
+    <div class="toast-region">
+      {store.toasts.value.map((t) => (
+        <div class={`toast toast-${t.type}`} role="status">
+          {t.message}
+        </div>
+      ))}
+    </div>
   )
+}
 
-  const selectCard = useCallback(
-    async (value: number) => {
-      // 楽観的更新
-      setRoom((prev) => ({
-        ...prev,
-        me: { ...prev.me, value },
-        participants: prev.participants.map((p) => (p.isMe ? { ...p, voted: value > 0, value: value > 0 ? value : null } : p)),
-      }))
-      const ok = await run('estimate', { value })
-      if (!ok) refresh()
-    },
-    [run, refresh],
-  )
-
-  const kick = useCallback(
-    async (p: RoomParticipant) => {
-      if (!confirm(`${p.nickname}さんをこのセッションから外しますか？`)) return
-      await run(`participants/${encodeURIComponent(p.userId)}`, undefined, 'DELETE')
-    },
-    [run],
-  )
-
-  // タイマー終了の通知（同じタイマーで1回だけ）
-  const now = useServerClock(offset, room.timer !== null)
-  const notifiedFor = useRef<number | null>(Number(sessionStorage.getItem(`ep_timer_${token}`)) || null)
-  useEffect(() => {
-    const t = room.timer
-    if (!t || now < t.endAt || notifiedFor.current === t.endAt) return
-    notifiedFor.current = t.endAt
-    sessionStorage.setItem(`ep_timer_${token}`, String(t.endAt))
-    // 開いた時点で既に大きく過ぎていたタイマーは通知しない
-    if (now - t.endAt > 5000) return
-    beep()
-    if ('Notification' in window && Notification.permission === 'granted' && document.hidden) {
-      new Notification('タイマー終了', { body: room.session.name ?? '見積もりセッション' })
-    }
-    push('info', '⏰ タイマーが終了しました')
-  }, [now, room.timer, token, push, room.session.name])
-
-  const votedCount = useMemo(() => room.participants.filter((p) => p.voted).length, [room.participants])
-  const total = room.participants.length
-  const finalized = room.session.status === 'FINALIZED'
-
-  const copyUrl = async () => {
-    try {
-      await navigator.clipboard.writeText(shareUrl)
-      push('success', '共有URLをコピーしました')
-    } catch {
-      push('error', 'コピーできませんでした')
-    }
-  }
-
-  if (lost) {
+function App({ store }: { store: RoomStore }) {
+  if (store.lost.value) {
     return (
       <div class="container narrow">
         <div class="card center stack">
@@ -532,11 +362,9 @@ function App({ initial, shareUrl }: { initial: RoomState; shareUrl: string }) {
     )
   }
 
-  let tableMessage: string
-  if (finalized) tableMessage = `確定: ${formatDays(room.session.finalEstimate ?? 0)}`
-  else if (room.session.isRevealed) tableMessage = 'カードオープン！'
-  else if (total > 0 && votedCount === total) tableMessage = '全員そろいました'
-  else tableMessage = `${votedCount} / ${total} 人が提出`
+  // room は .value で読むので、ポーリングで状態が変わったときだけ再描画される
+  const room = store.room.value
+  const finalized = store.finalized.value
 
   return (
     <div class="container room">
@@ -562,8 +390,14 @@ function App({ initial, shareUrl }: { initial: RoomState; shareUrl: string }) {
           </div>
         </div>
         <div class="copy-field share">
-          <input class="input" value={shareUrl} readonly aria-label="共有URL" onFocus={(e: Event) => (e.target as HTMLInputElement).select()} />
-          <button type="button" class="btn btn-primary" onClick={copyUrl}>
+          <input
+            class="input"
+            value={store.shareUrl}
+            readonly
+            aria-label="共有URL"
+            onFocus={(e: Event) => (e.target as HTMLInputElement).select()}
+          />
+          <button type="button" class="btn btn-primary" onClick={store.copyUrl}>
             URLをコピー
           </button>
         </div>
@@ -573,36 +407,30 @@ function App({ initial, shareUrl }: { initial: RoomState; shareUrl: string }) {
         <div class="room-main">
           <section class={`felt ${room.session.isRevealed ? 'is-revealed' : ''}`}>
             <div class="felt-center">
-              <TimerBadge timer={room.timer} now={now} />
-              <p class="felt-message">{tableMessage}</p>
+              <TimerBadge store={store} />
+              <p class="felt-message">{store.tableMessage}</p>
               {room.me.canControl && !finalized && (
-                <button type="button" class="btn btn-light" onClick={() => run('reveal', { isRevealed: !room.session.isRevealed })}>
+                <button type="button" class="btn btn-light" onClick={store.toggleReveal}>
                   {room.session.isRevealed ? 'カードを伏せる' : 'カードを公開'}
                 </button>
               )}
             </div>
             <ul class="seats">
-              {room.participants.map((p) => (
-                <Seat p={p} revealed={room.session.isRevealed} canKick={room.me.canControl} onKick={kick} />
+              {room.participants.map((p: RoomParticipant) => (
+                <Seat p={p} revealed={room.session.isRevealed} canKick={room.me.canControl} onKick={store.kick} />
               ))}
             </ul>
           </section>
-          <Hand room={room} onSelect={selectCard} />
+          <Hand room={room} onSelect={store.selectCard} />
         </div>
 
         <aside class="room-side stack">
           <Results room={room} />
-          {room.me.canControl && <Controls room={room} run={run} push={push} />}
+          {room.me.canControl && <Controls room={room} store={store} />}
         </aside>
       </div>
 
-      <div class="toast-region">
-        {toasts.map((t) => (
-          <div class={`toast toast-${t.type}`} role="status">
-            {t.message}
-          </div>
-        ))}
-      </div>
+      <Toasts store={store} />
     </div>
   )
 }
@@ -613,6 +441,8 @@ const root = document.getElementById('room-root')
 const dataEl = document.getElementById('room-data')
 if (root && dataEl?.textContent) {
   const initial = JSON.parse(dataEl.textContent) as RoomState
+  const store = createRoomStore(initial, root.dataset.shareUrl ?? location.href)
   root.textContent = ''
-  render(<App initial={initial} shareUrl={root.dataset.shareUrl ?? location.href} />, root)
+  render(<App store={store} />, root)
+  store.start()
 }

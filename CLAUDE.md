@@ -24,7 +24,7 @@ npm run deploy:preview   # プレビュー用D1マイグレーション適用 �
 
 - `src/routes/*` … Hono ルート。ページは `hono/jsx` で SSR し、更新はフォーム POST → `setFlash` → リダイレクト（PRG）。
 - `src/routes/api.ts` … 見積もりルーム用 JSON API。すべて最新の `RoomState`（`src/shared/room.ts`）を返す。
-- `src/client/room.tsx` … 見積もりルームのクライアントアイランド。`/** @jsxImportSource hono/jsx/dom */` を付け、hooks は `hono/jsx/dom` から import。`scripts/build-client.mjs`（esbuild）で `public/static/room.js` に出力。`wrangler.jsonc` の `build.command` で deploy/dev 前に自動実行される（生成物はコミットしない）。
+- `src/client/room.tsx` … 見積もりルームのクライアントアイランド。`/** @jsxImportSource hono/jsx/dom */` を付ける。状態管理は hooks ではなく `hono/jsx/signal` のシグナル（`signal` / `computed` / `effect`）を使い、ルーム全体の状態とAPI呼び出し・ポーリングは `src/client/roomStore.ts` に集約する。コンポーネント内の `signal()` / `computed()` は条件分岐やループの中で呼ばない（呼び出し順を固定）。`scripts/build-client.mjs`（esbuild）で `public/static/room.js` に出力。`wrangler.jsonc` の `build.command` で deploy/dev 前に自動実行される（生成物はコミットしない）。
 - `src/db/schema.ts` … Drizzle のテーブル定義（TS は camelCase、DB は snake_case）。`src/db/*.ts` のリポジトリ関数にクエリを集約し、ルートからは `c.var.db`（`withDb` ミドルウェアが生成）を渡す。日時は UNIX エポックミリ秒の number、ID は `newId()`（base64url 22文字）。複数の書き込みは `db.batch([...])` でまとめる（D1 は対話的トランザクション非対応）。
 - `src/services/room.ts` … ルーム状態の組み立てと権限判定（`canControlSession`）。
 - `src/lib/*`, `src/shared/*` … 純粋モジュール。クライアントからも import されるので、サーバー専用APIやD1を持ち込まない。
