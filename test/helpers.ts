@@ -1,5 +1,6 @@
 import { env } from 'cloudflare:workers'
 import { app } from '../src/index'
+import { SoftAuthenticator } from './webauthn'
 
 export const ORIGIN = 'http://localhost'
 
@@ -66,9 +67,31 @@ export class Client {
   }
 }
 
-let seq = 0
-export function uniqueEmail(prefix = 'user'): string {
-  return `${prefix}${Date.now()}${seq++}@example.com`
+export type OptionsRes = {
+  challengeId: string
+  options: { challenge: string; rp?: { id?: string }; rpId?: string; user?: { id: string; name: string } }
+}
+
+/** パスキーで新規登録する（ログイン中のゲストならそのまま昇格） */
+export async function signupWithPasskey(client: Client, nickname: string, callbackUrl?: string) {
+  const authenticator = await SoftAuthenticator.create()
+  const optionsRes = await client.json('/auth/passkey/signup/options', { nickname })
+  if (optionsRes.status !== 200) throw new Error(`signup options failed: ${optionsRes.status}`)
+  const { challengeId, options } = (await optionsRes.json()) as OptionsRes
+  const res = await client.json('/auth/passkey/signup/verify', { challengeId, callbackUrl, response: await authenticator.register(options, ORIGIN) })
+  return { authenticator, res }
+}
+
+export async function loginOptions(client: Client): Promise<OptionsRes> {
+  const res = await client.json('/auth/passkey/login/options')
+  if (res.status !== 200) throw new Error(`login options failed: ${res.status}`)
+  return (await res.json()) as OptionsRes
+}
+
+/** パスキーでログインする */
+export async function loginWithPasskey(client: Client, authenticator: SoftAuthenticator, callbackUrl?: string, origin = ORIGIN) {
+  const { challengeId, options } = await loginOptions(client)
+  return client.json('/auth/passkey/login/verify', { challengeId, callbackUrl, response: await authenticator.authenticate(options, origin) })
 }
 
 /**
@@ -83,12 +106,12 @@ export async function guest(nickname: string, shareToken?: string): Promise<Clie
   return client
 }
 
-export async function account(nickname: string): Promise<{ client: Client; email: string }> {
+/** パスキーで登録したアカウントのクライアントを返す */
+export async function account(nickname: string): Promise<{ client: Client; authenticator: SoftAuthenticator }> {
   const client = new Client()
-  const email = uniqueEmail()
-  const res = await client.post('/register', { nickname, email, password: 'password123', passwordConfirm: 'password123' })
-  if (res.status !== 302) throw new Error(`register failed: ${res.status}`)
-  return { client, email }
+  const { authenticator, res } = await signupWithPasskey(client, nickname)
+  if (res.status !== 200) throw new Error(`signup failed: ${res.status}`)
+  return { client, authenticator }
 }
 
 /** セッションを作成して shareToken を返す */

@@ -1,7 +1,7 @@
-import { and, count, desc, eq, gt, lte } from 'drizzle-orm'
+import { and, desc, eq, gt, lte } from 'drizzle-orm'
 import { newId } from '../lib/crypto'
 import type { Db } from './client'
-import { oauthAccounts, passkeys, users, webauthnChallenges, type Passkey } from './schema'
+import { passkeys, users, webauthnChallenges, type Passkey } from './schema'
 
 export const CHALLENGE_TTL_MS = 5 * 60 * 1000 // 5分
 
@@ -34,7 +34,7 @@ export async function insertPasskey(db: Db, input: NewPasskey): Promise<void> {
 }
 
 /**
- * パスキーだけでアカウントを作成する（パスワードなし）。
+ * パスキーでアカウントを作成する。
  * guestId があればそのゲストをアカウントに昇格し、作成済みのセッションや見積もりを引き継ぐ。
  */
 export async function createAccountWithPasskey(
@@ -46,9 +46,9 @@ export async function createAccountWithPasskey(
   const userWrite = user.guestId
     ? db
         .update(users)
-        .set({ email: user.email, nickname: user.nickname, isGuest: false, updatedAt: now })
+        .set({ nickname: user.nickname, isGuest: false, updatedAt: now })
         .where(and(eq(users.id, user.guestId), eq(users.isGuest, true)))
-    : db.insert(users).values({ id: user.id, email: user.email, nickname: user.nickname, isGuest: false, createdAt: now, updatedAt: now })
+    : db.insert(users).values({ id: user.id, nickname: user.nickname, isGuest: false, createdAt: now, updatedAt: now })
   await db.batch([userWrite, db.insert(passkeys).values(passkeyValues({ ...passkey, userId: user.id }))])
 }
 
@@ -68,15 +68,6 @@ export async function deletePasskey(db: Db, userId: string, id: string): Promise
   return rows.length > 0
 }
 
-/** パスキー以外のログイン手段（パスワード / Google）を持っているか */
-export async function hasNonPasskeyLogin(db: Db, userId: string): Promise<boolean> {
-  const [[user], [oauth]] = await db.batch([
-    db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.id, userId)),
-    db.select({ n: count() }).from(oauthAccounts).where(eq(oauthAccounts.userId, userId)),
-  ])
-  return Boolean(user?.passwordHash) || (oauth?.n ?? 0) > 0
-}
-
 export function parseTransports(value: string | null): string[] | undefined {
   if (!value) return undefined
   try {
@@ -92,7 +83,7 @@ export function parseTransports(value: string | null): string[] | undefined {
 export type ChallengeType = 'registration' | 'authentication'
 
 /** パスキーでの新規登録で作成するユーザー。guestId があれば id === guestId */
-export type PendingUser = { id: string; email: string | null; nickname: string; guestId?: string }
+export type PendingUser = { id: string; nickname: string; guestId?: string }
 
 /** チャレンジを保存し、その ID を返す */
 export async function createChallenge(

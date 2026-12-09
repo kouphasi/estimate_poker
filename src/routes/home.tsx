@@ -104,7 +104,7 @@ homeRoutes.get('/mypage', requireUser, async (c) => {
     <div class="container stack-lg">
       <PageHead
         title={`こんにちは、${user.nickname}さん`}
-        subtitle={user.isGuest ? 'ゲストとして利用中です' : user.email}
+        subtitle={user.isGuest ? 'ゲストとして利用中です' : undefined}
         actions={
           <a href="/sessions/new" class="btn btn-primary">
             ＋ 新しいセッション

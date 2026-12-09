@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { calculateStats, formatDays, formatEstimate, isValidEstimate, isValidFinalEstimate } from '../src/lib/estimate'
-import { safeRedirectPath, validateEmail, validateNickname, validatePassword } from '../src/lib/validation'
+import { safeRedirectPath, validateNickname } from '../src/lib/validation'
 
 describe('calculateStats', () => {
   it('提出がなければ null', () => {
@@ -54,14 +54,10 @@ describe('validation', () => {
     expect(isValidFinalEstimate(301)).toBe(false)
   })
 
-  it('ニックネーム・メール・パスワード', () => {
+  it('ニックネーム', () => {
     expect(validateNickname('  たなか ')).toEqual({ ok: true, value: 'たなか' })
     expect(validateNickname('').ok).toBe(false)
     expect(validateNickname('a'.repeat(51)).ok).toBe(false)
-    expect(validateEmail('Foo@Example.com')).toEqual({ ok: true, value: 'foo@example.com' })
-    expect(validateEmail('foo').ok).toBe(false)
-    expect(validatePassword('short').ok).toBe(false)
-    expect(validatePassword('longenough').ok).toBe(true)
   })
 
   it('オープンリダイレクトを防ぐ', () => {

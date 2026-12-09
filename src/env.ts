@@ -5,14 +5,11 @@ export type Bindings = {
   ASSETS: Fetcher
   /** 公開URL（例: https://poker.example.com）。未設定ならリクエストURLから推測 */
   APP_URL?: string
-  GOOGLE_CLIENT_ID?: string
-  GOOGLE_CLIENT_SECRET?: string
 }
 
 export type CurrentUser = {
   id: string
   nickname: string
-  email: string | null
   isGuest: boolean
 }
 

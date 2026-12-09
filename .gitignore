@@ -9,7 +9,6 @@
 # wrangler / miniflare local state
 .wrangler/
 .dev.vars*
-!.dev.vars.example
 
 # testing
 /coverage

@@ -393,9 +393,6 @@ hr {
 .btn-light:hover {
   background: #fff;
 }
-.btn-google {
-  gap: 10px;
-}
 .button-row {
   display: flex;
   flex-wrap: wrap;
